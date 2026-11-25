@@ -1,0 +1,13 @@
+services:
+  homelab-dashboard:
+    build: .
+    container_name: homelab-dashboard
+    restart: unless-stopped
+    # Host networking is required for Wake-on-LAN broadcasts. Linux only;
+    # on Windows/macOS run with Node directly instead.
+    network_mode: host
+    environment:
+      PORT: 4321
+      HOST: 0.0.0.0
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,528 @@
+'use strict';
+
+/**
+ * Homelab dashboard server.
+ *
+ * Zero dependencies. Responsibilities:
+ *   - serve the static dashboard from ./public
+ *   - persist machines to ./data/machines.json
+ *   - send Wake-on-LAN magic packets (UDP broadcast)
+ *   - report online/offline state by pinging each machine
+ *   - look up MAC addresses from the local ARP table
+ */
+
+const http = require('node:http');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const dgram = require('node:dgram');
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+
+const PORT = Number(process.env.PORT) || 4321;
+const HOST = process.env.HOST || '0.0.0.0';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+const DATA_FILE = path.join(DATA_DIR, 'machines.json');
+
+const DEFAULT_BROADCAST = '255.255.255.255';
+const WAKE_PORTS = [9, 7];
+const STATUS_TTL_MS = 4000;
+const PING_TIMEOUT_MS = 1200;
+
+const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+/* ------------------------------------------------------------------ */
+/* Storage                                                             */
+/* ------------------------------------------------------------------ */
+
+let machines = [];
+
+async function loadMachines() {
+  try {
+    const raw = await fs.readFile(DATA_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed.machines)) machines = parsed.machines;
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      console.warn('[data] could not read machines.json:', err.message);
+    }
+  }
+}
+
+let saveChain = Promise.resolve();
+
+function saveMachines() {
+  // Serialize writes so concurrent edits cannot interleave.
+  saveChain = saveChain.then(async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const tmp = `${DATA_FILE}.tmp`;
+    const body = JSON.stringify({ version: 1, machines }, null, 2);
+    await fs.writeFile(tmp, body, 'utf8');
+    await fs.rename(tmp, DATA_FILE);
+  }).catch((err) => {
+    console.error('[data] failed to save machines.json:', err.message);
+  });
+  return saveChain;
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 64 * 1024) {
+        reject(Object.assign(new Error('Request body too large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(Object.assign(new Error('Invalid JSON body'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function normalizeMac(input) {
+  const hex = String(input || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  if (!/^[0-9a-f]{12}$/.test(hex)) return null;
+  return hex.match(/.{2}/g).join(':').toUpperCase();
+}
+
+function ipToInt(ip) {
+  return ip.split('.').reduce((acc, octet) => ((acc << 8) + Number(octet)) >>> 0, 0);
+}
+
+function intToIp(value) {
+  return [value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255].join('.');
+}
+
+/** Best-effort subnet broadcast for an address on one of this host's interfaces. */
+function directedBroadcastFor(ip) {
+  const target = ipToInt(ip);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const nic of list || []) {
+      if (nic.family !== 'IPv4' || nic.internal) continue;
+      const mask = ipToInt(nic.netmask);
+      if ((target & mask) !== (ipToInt(nic.address) & mask)) continue;
+      return intToIp(((ipToInt(nic.address) & mask) | (~mask >>> 0)) >>> 0);
+    }
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Ping                                                                */
+/* ------------------------------------------------------------------ */
+
+const IS_WINDOWS = process.platform === 'win32';
+
+function pingHost(ip) {
+  return new Promise((resolve) => {
+    const args = IS_WINDOWS
+      ? ['-n', '1', '-w', String(PING_TIMEOUT_MS), ip]
+      : ['-c', '1', '-W', String(Math.ceil(PING_TIMEOUT_MS / 1000)), ip];
+
+    execFile('ping', args, { timeout: PING_TIMEOUT_MS + 1200, windowsHide: true }, (err, stdout) => {
+      if (err) return resolve({ online: false, ms: null });
+      const match = /[=<]\s*(\d+(?:[.,]\d+)?)\s*ms/i.exec(String(stdout));
+      const ms = match ? Number(match[1].replace(',', '.')) : null;
+      resolve({ online: true, ms });
+    });
+  });
+}
+
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+let statusCache = { at: 0, data: null };
+
+async function collectStatus(force = false) {
+  const fresh = Date.now() - statusCache.at < STATUS_TTL_MS;
+  if (!force && fresh && statusCache.data) return statusCache.data;
+
+  const results = await mapLimit(machines, 12, (machine) => pingHost(machine.ip));
+  const data = {};
+  machines.forEach((machine, index) => {
+    data[machine.id] = { ...results[index], checkedAt: new Date().toISOString() };
+  });
+
+  statusCache = { at: Date.now(), data };
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* ARP lookup                                                          */
+/* ------------------------------------------------------------------ */
+
+const MAC_IN_ARP = /(\d{1,3}(?:\.\d{1,3}){3})\s+.*?([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})/i;
+
+function readArpTable() {
+  return new Promise((resolve) => {
+    let command = 'arp';
+    let args = ['-a'];
+    if (!IS_WINDOWS) args = ['-an'];
+    execFile(command, args, { timeout: 4000, windowsHide: true }, (err, stdout) => {
+      resolve(err && !stdout ? '' : String(stdout || ''));
+    });
+  });
+}
+
+function findMacInArp(table, ip) {
+  for (const line of table.split(/\r?\n/)) {
+    const match = MAC_IN_ARP.exec(line);
+    if (!match) continue;
+    if (match[1] === ip) {
+      const mac = normalizeMac(match[2]);
+      if (mac && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
+    }
+  }
+  return null;
+}
+
+async function detectMac(ip) {
+  let mac = findMacInArp(await readArpTable(), ip);
+  if (mac) return mac;
+
+  // Not cached yet: nudge the host so the ARP table learns it, then retry.
+  await pingHost(ip);
+  await new Promise((r) => setTimeout(r, 600));
+  mac = findMacInArp(await readArpTable(), ip);
+  return mac;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wake-on-LAN                                                         */
+/* ------------------------------------------------------------------ */
+
+function buildMagicPacket(mac) {
+  const macBytes = Buffer.from(mac.replace(/[^0-9a-fA-F]/g, ''), 'hex');
+  const packet = Buffer.alloc(6 + 16 * 6, 0xff);
+  for (let i = 0; i < 16; i += 1) macBytes.copy(packet, 6 + i * 6);
+  return packet;
+}
+
+function sendUdp(payload, port, address) {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    let settled = false;
+
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      try { socket.close(); } catch { /* already closed */ }
+      resolve(error ? { port, address, ok: false, error: error.message } : { port, address, ok: true });
+    };
+
+    socket.once('error', finish);
+    socket.bind(() => {
+      try { socket.setBroadcast(true); } catch { /* some stacks refuse; send still works */ }
+      socket.send(payload, port, address, (err) => finish(err || null));
+    });
+    // Safety net so a stuck socket can never hang the request.
+    setTimeout(() => finish(new Error('timeout')), 1500).unref?.();
+  });
+}
+
+async function wakeMachine(machine) {
+  const packet = buildMagicPacket(machine.mac);
+  const addresses = [];
+  const add = (addr) => {
+    if (addr && IPV4_RE.test(addr) && !addresses.includes(addr)) addresses.push(addr);
+  };
+
+  add(machine.broadcast);
+  add(directedBroadcastFor(machine.ip));
+  add(DEFAULT_BROADCAST);
+
+  const attempts = [];
+  for (const address of addresses) {
+    for (const port of WAKE_PORTS) {
+      attempts.push({ address, port });
+    }
+  }
+
+  const results = await Promise.all(attempts.map((a) => sendUdp(packet, a.port, a.address)));
+  return {
+    mac: machine.mac,
+    sent: results.filter((r) => r.ok).length,
+    total: results.length,
+    targets: [...new Set(addresses)],
+    results,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Validation                                                          */
+/* ------------------------------------------------------------------ */
+
+function validateMachineInput(body, existingId = null) {
+  const errors = [];
+  const ip = String(body.ip || '').trim();
+  const mac = normalizeMac(body.mac);
+  let broadcast = String(body.broadcast || '').trim() || DEFAULT_BROADCAST;
+  let name = String(body.name || '').trim();
+
+  if (!IPV4_RE.test(ip)) errors.push('Enter a valid IPv4 address, e.g. 192.168.1.50');
+  if (!mac) errors.push('Enter a valid MAC address, e.g. AA:BB:CC:DD:EE:FF');
+  if (!IPV4_RE.test(broadcast)) errors.push('Broadcast address must be a valid IPv4 address');
+  if (name.length > 60) errors.push('Name must be 60 characters or fewer');
+  if (!name) name = ip || 'Unnamed machine';
+
+  const duplicate = machines.find((m) => m.ip === ip && m.id !== existingId);
+  if (duplicate && !errors.length) errors.push(`${ip} is already added as "${duplicate.name}"`);
+
+  if (errors.length) {
+    return { errors };
+  }
+  return { value: { name, ip, mac, broadcast } };
+}
+
+/* ------------------------------------------------------------------ */
+/* API                                                                 */
+/* ------------------------------------------------------------------ */
+
+async function handleApi(req, res, url) {
+  const { pathname } = url;
+  const method = req.method || 'GET';
+
+  // GET /api/machines
+  if (pathname === '/api/machines' && method === 'GET') {
+    return sendJson(res, 200, { machines });
+  }
+
+  // POST /api/machines
+  if (pathname === '/api/machines' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const { errors, value } = validateMachineInput(body);
+    if (errors) return sendJson(res, 400, { error: errors[0], errors });
+
+    const now = new Date().toISOString();
+    const machine = { id: crypto.randomUUID(), ...value, createdAt: now, updatedAt: now };
+    machines.push(machine);
+    await saveMachines();
+    statusCache = { at: 0, data: null };
+    return sendJson(res, 201, { machine });
+  }
+
+  // POST /api/wake-all
+  if (pathname === '/api/wake-all' && method === 'POST') {
+    if (!machines.length) return sendJson(res, 400, { error: 'No machines have been added yet' });
+    const results = await mapLimit(machines, 6, async (machine) => ({
+      id: machine.id,
+      name: machine.name,
+      ...(await wakeMachine(machine)),
+    }));
+    return sendJson(res, 200, { results, woken: results.filter((r) => r.sent > 0).length });
+  }
+
+  // GET /api/network
+  if (pathname === '/api/network' && method === 'GET') {
+    const interfaces = [];
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      for (const nic of list || []) {
+        if (nic.family !== 'IPv4' || nic.internal) continue;
+        interfaces.push({
+          name,
+          address: nic.address,
+          netmask: nic.netmask,
+          broadcast: intToIp(((ipToInt(nic.address) & ipToInt(nic.netmask)) | (~ipToInt(nic.netmask) >>> 0)) >>> 0),
+        });
+      }
+    }
+    return sendJson(res, 200, {
+      hostname: os.hostname(),
+      platform: process.platform,
+      interfaces,
+      defaultBroadcast: DEFAULT_BROADCAST,
+    });
+  }
+
+  // GET /api/detect?ip=...
+  if (pathname === '/api/detect' && method === 'GET') {
+    const ip = String(url.searchParams.get('ip') || '').trim();
+    if (!IPV4_RE.test(ip)) return sendJson(res, 400, { error: 'Enter a valid IPv4 address first' });
+    const mac = await detectMac(ip);
+    if (!mac) {
+      return sendJson(res, 404, {
+        error: 'No MAC address found for that IP. Make sure the machine is on and shares this network, or type the MAC manually.',
+      });
+    }
+    return sendJson(res, 200, { ip, mac });
+  }
+
+  // GET /api/status
+  if (pathname === '/api/status' && method === 'GET') {
+    const force = url.searchParams.get('force') === '1';
+    const data = await collectStatus(force);
+    return sendJson(res, 200, { checkedAt: new Date().toISOString(), status: data });
+  }
+
+  // /api/machines/:id  and  /api/machines/:id/wake
+  const machineRoute = /^\/api\/machines\/([0-9a-f-]{36})(\/wake)?$/i.exec(pathname);
+  if (machineRoute) {
+    const id = machineRoute[1];
+    const action = machineRoute[2];
+    const machine = machines.find((m) => m.id === id);
+    if (!machine) return sendJson(res, 404, { error: 'Machine not found' });
+
+    if (action === '/wake' && method === 'POST') {
+      const result = await wakeMachine(machine);
+      if (!result.sent) {
+        return sendJson(res, 502, {
+          error: `Could not send the magic packet. ${result.results[0]?.error || ''}`.trim(),
+          result,
+        });
+      }
+      return sendJson(res, 200, { ok: true, machine, ...result });
+    }
+
+    if (!action && method === 'PUT') {
+      const body = await readJsonBody(req);
+      const { errors, value } = validateMachineInput(body, id);
+      if (errors) return sendJson(res, 400, { error: errors[0], errors });
+
+      Object.assign(machine, value, { updatedAt: new Date().toISOString() });
+      await saveMachines();
+      statusCache = { at: 0, data: null };
+      return sendJson(res, 200, { machine });
+    }
+
+    if (!action && method === 'DELETE') {
+      machines = machines.filter((m) => m.id !== id);
+      await saveMachines();
+      statusCache = { at: 0, data: null };
+      return sendJson(res, 200, { ok: true, id });
+    }
+
+    return sendJson(res, 405, { error: 'Method not allowed' });
+  }
+
+  return sendJson(res, 404, { error: 'Unknown API endpoint' });
+}
+
+/* ------------------------------------------------------------------ */
+/* Static files                                                        */
+/* ------------------------------------------------------------------ */
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+async function serveStatic(req, res, url) {
+  const requested = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+  const resolved = path.resolve(PUBLIC_DIR, `.${requested}`);
+
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end('Forbidden');
+  }
+
+  try {
+    const data = await fs.readFile(resolved);
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(resolved).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Boot                                                                */
+/* ------------------------------------------------------------------ */
+
+const server = http.createServer(async (req, res) => {
+  const started = Date.now();
+  try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname.startsWith('/api/')) {
+      await handleApi(req, res, url);
+    } else {
+      await serveStatic(req, res, url);
+    }
+  } catch (err) {
+    const status = err.status || 500;
+    if (status >= 500) console.error('[http]', err);
+    if (!res.headersSent) sendJson(res, status, { error: err.message || 'Internal server error' });
+    else res.end();
+  } finally {
+    if (process.env.LOG_REQUESTS === '1') {
+      console.log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - started}ms`);
+    }
+  }
+});
+
+async function main() {
+  await loadMachines();
+  if (!machines.length) await saveMachines();
+
+  server.listen(PORT, HOST, () => {
+    const addresses = [];
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const nic of list || []) {
+        if (nic.family === 'IPv4' && !nic.internal) addresses.push(nic.address);
+      }
+    }
+    console.log('');
+    console.log('  Homelab dashboard');
+    console.log(`  Local:    http://localhost:${PORT}`);
+    for (const address of addresses) console.log(`  Network:  http://${address}:${PORT}`);
+    console.log(`  Machines: ${machines.length} saved in data/machines.json`);
+    console.log('  Press Ctrl+C to stop.');
+    console.log('');
+  });
+}
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Start with: set PORT=8080 && node server.js`);
+    process.exit(1);
+  }
+  throw err;
+});
+
+main();

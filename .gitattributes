@@ -1,0 +1,10 @@
+# Normalize line endings so the repo behaves the same on every OS.
+* text=auto eol=lf
+
+# Windows launchers must keep CRLF to run reliably in cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.jpeg binary
+*.png binary
+*.gif binary

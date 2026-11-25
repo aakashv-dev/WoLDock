@@ -1,0 +1,14 @@
+node_modules/
+npm-debug.log*
+
+# Your machine list is personal — keep it out of the repo.
+data/machines.json
+data/*.tmp
+
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
