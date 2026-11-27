@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Homelab dashboard server.
+ * WoLDock server.
  *
  * Zero dependencies. Responsibilities:
  *   - serve the static dashboard from ./public
@@ -556,7 +556,7 @@ async function main() {
       }
     }
     console.log('');
-    console.log('  Homelab dashboard');
+    console.log('  WoLDock');
     console.log(`  Local:    http://localhost:${PORT}`);
     for (const address of addresses) console.log(`  Network:  http://${address}:${PORT}`);
     console.log(`  Machines: ${machines.length} saved in data/machines.json`);

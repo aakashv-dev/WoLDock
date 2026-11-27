@@ -1,7 +1,7 @@
 'use strict';
 
 /* ------------------------------------------------------------------
-   Homelab dashboard — frontend
+   WoLDock — frontend
    ------------------------------------------------------------------ */
 
 const API = {
@@ -25,7 +25,6 @@ const state = {
   filter: '',
   lastChecked: null,
   reachedServer: true,
-  network: null,
 };
 
 const els = {
@@ -38,7 +37,6 @@ const els = {
   statTotal: document.getElementById('stat-total'),
   lastChecked: document.getElementById('last-checked'),
   footerStatus: document.getElementById('footer-status'),
-  hostLine: document.getElementById('host-line'),
   search: document.getElementById('search-input'),
   addBtn: document.getElementById('add-btn'),
   emptyAddBtn: document.getElementById('empty-add-btn'),
@@ -316,14 +314,11 @@ async function refreshStatus(force = true) {
 
 async function loadNetworkInfo() {
   try {
-    state.network = await api(API.network);
-    const iface = state.network.interfaces?.[0];
+    const network = await api(API.network);
+    const iface = network.interfaces?.[0];
     if (iface) {
-      els.hostLine.textContent = `${state.network.hostname} · ${iface.address}`;
       els.broadcastHint.textContent =
         `Your subnet broadcast is ${iface.broadcast}. Default is the global broadcast 255.255.255.255.`;
-    } else {
-      els.hostLine.textContent = 'machine control';
     }
   } catch {
     /* network info is a nicety, not required */

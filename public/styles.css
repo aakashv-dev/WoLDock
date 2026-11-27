@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------
-   Homelab dashboard — theme + layout
+   WoLDock — theme + layout
    ------------------------------------------------------------------ */
 
 :root {
@@ -510,6 +510,12 @@ summary:focus-visible {
   font-size: 0.72rem;
   color: var(--text-faint);
   border-top: 1px solid var(--border);
+}
+
+.footer-brand {
+  color: var(--text-muted);
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .dot-sep { opacity: 0.5; }

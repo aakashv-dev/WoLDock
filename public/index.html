@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Homelab</title>
+  <meta name="description" content="WoLDock — see which homelab machines are online and wake them with a magic packet.">
+  <title>WoLDock</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1210'/%3E%3Cpath d='M9 21h14M9 16h14M9 11h14' stroke='%234ade80' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -20,8 +21,8 @@
         </svg>
       </span>
       <div class="brand-text">
-        <h1>Homelab</h1>
-        <p id="host-line" class="brand-sub">machine control</p>
+        <h1>WoLDock</h1>
+        <p class="brand-sub">Wake-on-LAN control</p>
       </div>
     </div>
 
@@ -99,6 +100,8 @@
   </main>
 
   <footer class="footer">
+    <span class="footer-brand">WoLDock</span>
+    <span class="dot-sep">•</span>
     <span>Wake-on-LAN on UDP 9 &amp; 7</span>
     <span class="dot-sep">•</span>
     <span id="footer-status">loading…</span>

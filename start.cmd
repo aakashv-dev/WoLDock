@@ -10,6 +10,6 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo Starting homelab dashboard...
+echo Starting WoLDock...
 node server.js
 pause

@@ -1,8 +1,8 @@
 {
-  "name": "homelab-dashboard",
+  "name": "woldock",
   "version": "1.0.0",
   "private": true,
-  "description": "Self-hosted dashboard for homelab machines: see what is online and wake it with Wake-on-LAN.",
+  "description": "Self-hosted Wake-on-LAN dashboard for homelab machines: see what is online and wake it with a magic packet.",
   "keywords": [
     "homelab",
     "wake-on-lan",
@@ -13,13 +13,13 @@
   ],
   "license": "MIT",
   "author": "Aakash",
-  "homepage": "https://github.com/YOUR_USERNAME/homelab-dashboard#readme",
+  "homepage": "https://github.com/YOUR_USERNAME/woldock#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YOUR_USERNAME/homelab-dashboard.git"
+    "url": "git+https://github.com/YOUR_USERNAME/woldock.git"
   },
   "bugs": {
-    "url": "https://github.com/YOUR_USERNAME/homelab-dashboard/issues"
+    "url": "https://github.com/YOUR_USERNAME/woldock/issues"
   },
   "main": "server.js",
   "scripts": {

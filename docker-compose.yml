@@ -1,7 +1,7 @@
 services:
-  homelab-dashboard:
+  woldock:
     build: .
-    container_name: homelab-dashboard
+    container_name: woldock
     restart: unless-stopped
     # Host networking is required for Wake-on-LAN broadcasts. Linux only;
     # on Windows/macOS run with Node directly instead.
