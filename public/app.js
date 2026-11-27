@@ -42,6 +42,7 @@ const els = {
   search: document.getElementById('search-input'),
   addBtn: document.getElementById('add-btn'),
   emptyAddBtn: document.getElementById('empty-add-btn'),
+  logoutBtn: document.getElementById('logout-btn'),
   discoverBtn: document.getElementById('discover-btn'),
   discoverDialog: document.getElementById('discover-dialog'),
   discoverList: document.getElementById('discover-list'),
@@ -78,6 +79,7 @@ let pendingDeleteId = null;
 let pollTimer = null;
 let wakePollTimer = null;
 let discoveryBusy = false;
+let redirectingToLogin = false;
 const cards = new Map(); // id -> element
 
 /* ------------------------------------------------------------------
@@ -89,6 +91,15 @@ async function api(path, options = {}) {
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     ...options,
   });
+
+  if (response.status === 401) {
+    // Session expired or revoked; the login page knows where to come back to.
+    if (!redirectingToLogin) {
+      redirectingToLogin = true;
+      window.location.href = '/login';
+    }
+    throw new Error('Session expired');
+  }
 
   let payload = null;
   try {
@@ -821,6 +832,7 @@ async function addDiscoveredHost(host, button) {
 function bindEvents() {
   els.addBtn.addEventListener('click', openAddDialog);
   els.emptyAddBtn.addEventListener('click', openAddDialog);
+  els.logoutBtn.addEventListener('click', signOut);
   els.discoverBtn.addEventListener('click', openDiscoverDialog);
   els.rescanBtn.addEventListener('click', scanNetwork);
   els.refreshBtn.addEventListener('click', () => refreshStatus(true));
@@ -876,10 +888,30 @@ function registerServiceWorker() {
   });
 }
 
+async function loadAuthStatus() {
+  try {
+    const status = await fetch('/api/auth/status').then((response) => response.json());
+    els.logoutBtn.hidden = !(status.mode === 'password' && status.authenticated);
+  } catch {
+    /* the page will redirect to /login if the session is really gone */
+  }
+}
+
+async function signOut() {
+  els.logoutBtn.disabled = true;
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+  } catch {
+    /* leave regardless */
+  }
+  window.location.href = '/login';
+}
+
 async function init() {
   bindEvents();
   render();
   registerServiceWorker();
+  await loadAuthStatus();
   await loadNetworkInfo();
   await loadMachines();
   await refreshStatus(true);

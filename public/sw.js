@@ -8,11 +8,9 @@
  * are never cached — stale machine status would be worse than no status.
  */
 
-const CACHE = 'woldock-shell-v1';
+const CACHE = 'woldock-shell-v2';
 
 const SHELL = [
-  './',
-  './index.html',
   './styles.css',
   './app.js',
   './manifest.webmanifest',
@@ -45,12 +43,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Never cache API responses, and never cache the login screen or a request
+  // that was redirected to it.
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/login')) return;
 
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok) {
+        if (response.ok && !response.redirected) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
         }

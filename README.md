@@ -1,65 +1,69 @@
 <div align="center">
 
-# Homelab Dashboard
+# WoLDock
 
-**Your machines, one page. Wake them with a click.**
+**Wake your homelab from anywhere.**
 
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-4ade80?logo=nodedotjs&logoColor=black)](https://nodejs.org)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-4ade80)](#-features)
+[![Auth](https://img.shields.io/badge/auth-built--in-4ade80)](#-authentication)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8fa39d)](#-quick-start)
 [![PRs](https://img.shields.io/badge/PRs-welcome-4ade80)](#-contributing)
 
-[Quick start](#-quick-start) · [Features](#-features) · [How it works](#-how-it-works) · [Configuration](#-configuration) · [API](#-api) · [Troubleshooting](#-troubleshooting)
+[Quick start](#-quick-start) · [Authentication](#-authentication) · [Deploy](#-deploying-behind-nginx) · [Features](#-features) · [Configuration](#-configuration) · [API](#-api) · [Troubleshooting](#-troubleshooting)
 
 </div>
 
-![Homelab Dashboard screenshot](docs/dashboard.jpeg)
+![WoLDock dashboard](docs/dashboard.jpeg)
 
-A tiny self-hosted web app for your homelab. Add each machine by IP address, see
-at a glance whether it is online, and switch it on with a **Wake-on-LAN magic
-packet** — no SSH, no Proxmox login, no walking to the rack.
+A tiny self-hosted control panel for your homelab. Add each machine by IP, see at
+a glance whether it is online, and switch it on with a **Wake-on-LAN magic
+packet** — from your desk or from your phone on the other side of a VPN.
 
 One Node.js process. Zero npm dependencies. One JSON file for your machine list.
-No accounts, no cloud, no telemetry.
+A built-in login so it is safe to put behind nginx. No accounts, no cloud, no
+telemetry.
 
 ---
 
 ## Why another dashboard?
 
 Most homelab dashboards want to scrape every service you run, or require Docker,
-a database and a YAML config tree. This one does two things:
+a database and a YAML tree. This one does two things:
 
 1. **Is it up?** — ICMP ping, refreshed automatically.
 2. **Turn it on.** — UDP magic packet, one click.
 
-That is it. If you want service uptime history and widgets, use
+And it is designed to be *reachable*, not just LAN-local: first-run setup,
+session auth, API tokens and proxy-aware cookies are in the box. If you want
+service uptime history and widgets, use
 [Uptime Kuma](https://github.com/louislam/uptime-kuma) or
 [Homepage](https://github.com/gethomepage/homepage). If you want a page that
-answers "which boxes are awake, and can I wake the NAS?", this is for you.
+answers "which boxes are awake, can I wake the NAS, and can I reach it from
+outside?", this is for you.
 
 ## ✨ Features
 
-- **IP-first machine list** — add a machine by IPv4 address, give it a name, done.
-- **Wake-on-LAN** — sends the magic packet over UDP **9 and 7**, to both your
-  subnet broadcast and `255.255.255.255`, three times per address, for maximum
-  compatibility.
-- **MAC auto-detect** — one button reads the MAC address from your computer's ARP
-  table, so you usually only type the IP.
-- **Live status** — ping every machine and show online/offline, refreshed every
-  12 seconds.
-- **Waking state** — after a wake the card shows *Waking…* and polls faster until
-  the machine answers, then tells you it is online.
-- **Wake all** — one button for the whole rack.
-- **Search** — filter by name, IP or MAC.
-- **Edit and remove** — with a confirmation dialog, of course.
-- **Persistent** — machines are saved atomically to `data/machines.json`.
-- **Zero dependencies** — only Node.js built-ins (`http`, `dgram`, `os`, `fs`,
-  `path`, `crypto`, `child_process`). Nothing to audit, nothing to `npm install`.
-- **Dashboard host stays out of the way** — works on Windows, macOS and Linux,
-  and is reachable from your phone on the same network.
+- **Wake-on-LAN** — sends the 102-byte magic packet over UDP **9 and 7**, to your
+  subnet broadcast and `255.255.255.255`, three times per address.
+- **Built-in authentication** — login screen, scrypt-hashed password, session
+  cookies, per-IP throttling, proxy mode for Authelia/Tailscale.
+- **API tokens** — for cron jobs, scripts and Home Assistant; shown once, stored
+  hashed, revocable.
+- **Live status** — online/offline with 12-second refresh and "last seen" on
+  offline machines.
+- **Subnet discovery** — scan your `/24`, reverse-DNS the hosts, add them in one
+  click.
+- **Notes and quick links** — a line of notes and a web UI link on each card.
+- **Favorites and search** — pin machines to the top, filter by name, IP, MAC,
+  notes or URL.
+- **Installable PWA** — manifest, icons and service worker, over HTTPS.
+- **Zero dependencies** — only Node.js built-ins. Nothing to `npm install`.
+- **Human-readable data** — `data/machines.json`, atomic writes, easy to back up
+  or hand-edit.
 - **Dark, responsive UI** — keyboard shortcuts, reduced-motion support, no
-  framework and no build step.
+  framework, no build step.
 
 ## 🚀 Quick start
 
@@ -67,81 +71,222 @@ answers "which boxes are awake, and can I wake the NAS?", this is for you.
 list.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/homelab-dashboard.git
-cd homelab-dashboard
+git clone https://github.com/YOUR_USERNAME/woldock.git
+cd woldock
 npm start
 ```
 
-Open <http://localhost:4321>. The console prints your LAN URL as well, so you can
-open it from another device:
+Open <http://localhost:4321>. The console prints your LAN URL, your machine count
+and, on first run, a **setup code**:
 
 ```
-  Homelab dashboard
+  WoLDock
   Local:    http://localhost:4321
   Network:  http://192.168.1.20:4321
+  Machines: 0 saved in data/machines.json
+  Auth:     setup required
+
+  First run: open the dashboard and create an admin account.
+  Setup code: 4F9C2A7D
+  (The code changes when the server restarts.)
 ```
 
-**Windows without npm** — `npm` is often blocked by PowerShell execution policy,
-so there is a launcher that calls Node directly. Double-click it or run:
+Open the dashboard, enter that code, choose a password, and you are in. The code
+is single-use and printed only to the server console, so a stranger who reaches
+the port before you cannot take over the instance.
+
+**Windows without npm** — PowerShell often blocks `npm.ps1`, so there is a
+launcher that calls Node directly:
 
 ```bat
 start.cmd
 ```
 
-On first launch Windows may ask about firewall access — allow it on **Private
-networks** if you want to reach the dashboard from your phone.
-
 ### Docker
 
 ```bash
 docker compose up -d --build
+docker logs -f woldock     # first-run setup code
+```
+
+Prefer provisioning the password up front, especially in automation:
+
+```bash
+docker run -d --name woldock \
+  --network host \
+  -e WOLDOCK_USER=admin \
+  -e WOLDOCK_PASSWORD='change-me-please' \
+  -v "$PWD/data:/app/data" \
+  -v "$PWD/public:/app/public:ro" \
+  woldock
 ```
 
 > **Host networking is required.** Wake-on-LAN is a broadcast, so the container
 > needs `network_mode: host` (already set in `docker-compose.yml`). That works on
-> Linux — including Unraid, Proxmox and Raspberry Pi setups. Docker Desktop's VM
-> cannot broadcast onto your physical LAN, so on Windows and macOS run the app
-> with `node server.js` instead.
+> Linux — Unraid, Proxmox, Raspberry Pi. Docker Desktop's VM cannot broadcast onto
+> your physical LAN, so on Windows and macOS run the app with `node server.js`.
+
+## 🔐 Authentication
+
+Three modes, chosen with `AUTH_MODE`:
+
+| Mode | Behaviour | When |
+| --- | --- | --- |
+| `password` | Built-in login screen, scrypt hash, session cookie | Default when `HOST` is not loopback |
+| `proxy` | Trusts an identity header from a proxy you allow | Authelia, Authentik, Tailscale Serve, Cloudflare Access |
+| `none` | No gate, with a warning if bound to a network interface | Local development |
+
+The defaults are deliberate: `HOST=127.0.0.1` gives you no login for local
+development, while the default `0.0.0.0` requires setup. If you only ever want
+it on localhost:
+
+```bash
+HOST=127.0.0.1 npm start
+```
+
+![WoLDock login screen](docs/login.jpeg)
+
+### Managing the password
+
+```bash
+node server.js --set-password      # set or reset (hidden prompt)
+node server.js --list-tokens
+node server.js --add-token "cron"
+```
+
+`--set-password` signs out every existing session. For containers and config
+management, `WOLDOCK_USER` + `WOLDOCK_PASSWORD` provision the account on first
+start; `WOLDOCK_SETUP_CODE` pins the setup code.
+
+### API tokens
+
+Tokens are for machines, not browsers. Create one and copy it immediately — only
+its SHA-256 hash is stored:
+
+```bash
+TOKEN=$(node server.js --add-token "nightly wake" | grep -o 'wld_[A-Za-z0-9_-]*')
+curl -H "Authorization: Bearer $TOKEN" http://localhost:4321/api/machines
+```
+
+Revoke with `DELETE /api/tokens/:id` (see the API section). Tokens created from
+the CLI while the server is running are picked up automatically.
+
+### Sessions
+
+- `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` whenever TLS is detected.
+- 30 days with **Stay signed in**, 12 hours otherwise (`SESSION_DAYS` changes the
+  long one).
+- Stored as hashes in `data/sessions.json`, so a server restart does not kick you
+  out.
+- Sign out from the icon in the top bar.
+
+## 🌐 Deploying behind nginx
+
+A ready-to-edit configuration is in [`deploy/nginx.conf`](deploy/nginx.conf), and
+a minimal [`deploy/Caddyfile`](deploy/Caddyfile) is included too.
+
+The important parts:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:4321;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 30s;   # discovery scans take a few seconds
+}
+```
+
+Then start WoLDock with:
+
+```bash
+TRUST_PROXY=1 npm start
+```
+
+`TRUST_PROXY=1` does two things: it makes session cookies `Secure` when nginx
+reports `X-Forwarded-Proto: https`, and it makes rate limiting use the real client
+IP instead of nginx's. **Only enable it when a proxy you control is in front.**
+
+Use a **subdomain** (`woldock.example.com`), not a subpath — the app assumes it is
+served from `/`.
+
+### Reaching it from outside
+
+In order of preference:
+
+1. **Tailscale / WireGuard** — no open ports, no public attack surface.
+2. **Cloudflare Tunnel + Access** — TLS and an identity provider for free.
+3. **A VPS reverse proxy over WireGuard** — if you want your own domain and IP.
+
+Do not port-forward the app directly, even with a password. TLS, rate limiting
+and a network boundary are part of the security model — see
+[SECURITY.md](SECURITY.md).
+
+### Behind an identity proxy
+
+If you already run Authelia or Tailscale Serve and want it to own authentication:
+
+```bash
+AUTH_MODE=proxy TRUST_PROXY=1 TRUSTED_PROXIES=127.0.0.1 npm start
+```
+
+WoLDock accepts `X-Auth-Request-User` (configurable with `PROXY_AUTH_HEADER`) from
+the allowed proxy addresses only. No password screen, no sessions.
 
 ## 🖥️ Using the dashboard
 
 ### Add a machine
 
 Click **Add machine**, type a name and IP, then press **Detect** to read the MAC
-address from your ARP table (the machine must be powered on and on the same
+address from the ARP table (the machine must be powered on and on the same
 network). If detection fails, type the MAC manually.
 
 ![Add machine dialog](docs/add-machine.jpeg)
 
-Leave the name blank to use the IP address. If the machine lives on a different
-subnet than the dashboard, open **Advanced** and set that subnet's broadcast
-address (e.g. `192.168.1.255`).
+Leave the name blank to use the IP. Notes and a **Web URL** (Proxmox, TrueNAS,
+iLO…) are optional; the URL becomes a link on the card. If the machine is on a
+different subnet, open **Advanced** and set that subnet's broadcast address.
 
-### Wake a machine
+### Discover
 
-Press **Wake** on the card. The card turns amber and shows *Waking…*, and the
-dashboard polls every 5 seconds for up to 90 seconds until the machine responds.
-The Wake button only appears while a machine is offline or unknown — once it is
-online there is nothing to wake, so the card shows just edit and remove.
+**Discover** pings every address on your `/24`, reads the ARP table, resolves
+hostnames and lists what it finds — including machines you have not added yet.
+One click adds a device with the right MAC.
+
+### Wake
+
+Press **Wake** on an offline card. The card turns amber, the dashboard polls every
+5 seconds for up to 90 seconds, and tells you when the machine answers. If it
+never does, you get a warning instead of silence. The Wake button disappears for
+online machines.
+
+### Organize
+
+- **Star** a machine to pin it to the top.
+- **Search** matches name, IP, MAC, notes and URL; the count shows how many match.
+- **Notes** appear as a two-line preview on the card.
+- **Last seen** appears on offline cards, from persisted status history.
 
 ### Keyboard shortcuts
 
-| Key       | Action                    |
-| --------- | ------------------------- |
-| `R`       | Refresh all statuses      |
-| `/` or `F`| Focus the search filter   |
-| `Esc`     | Close the open dialog     |
+| Key | Action |
+| --- | --- |
+| `R` | Refresh all statuses |
+| `/` or `F` | Focus the search box |
+| `Esc` | Close the open dialog |
 
 ## 🧠 How it works
 
 A browser cannot send a magic packet — Wake-on-LAN is a raw UDP broadcast, which
-JavaScript in a page is not allowed to do. That is the entire reason this app has
-a server.
+page JavaScript is not allowed to do. That is why this app has a server.
 
 ```mermaid
 flowchart LR
-    UI["Browser<br/>dashboard UI"] -->|"HTTP + JSON"| SRV["server.js<br/>Node.js, port 4321"]
-    SRV <-->|"read / write"| DB[("data/machines.json")]
+    UI["Browser<br/>dashboard UI"] -->|"HTTPS + session cookie"| NG["nginx / Caddy<br/>TLS + rate limit"]
+    NG -->|"HTTP, loopback"| SRV["server.js<br/>Node.js :4321"]
+    SRV <-->|"read / write"| DB[("data/*.json")]
     SRV -->|"ICMP ping"| NET["Your LAN"]
     SRV -->|"UDP 9 & 7<br/>magic packet"| NET
     SRV -->|"ARP table"| OS["Host OS"]
@@ -150,28 +295,34 @@ flowchart LR
     NET --- M3["Raspberry Pi 💤"]
 ```
 
-- **Status** is `ping` from the dashboard host, run in parallel with a short
-  timeout and cached for 4 seconds.
-- **Wake** builds the standard 102-byte packet — six `0xFF` bytes followed by the
-  target MAC repeated 16 times — and broadcasts it to ports 9 and 7, three times
-  per address, plus a best-effort unicast straight at the host.
-- **MAC detection** runs `arp -a` (Windows) or `arp -an` (macOS/Linux) and, if the
-  entry is missing, pings the host first so the OS learns the MAC, then retries.
+- **Status** is `ping` from the host, in parallel with a 1200 ms timeout, cached
+  for 4 seconds and refreshed by the browser every 12 seconds.
+- **Wake** builds the standard packet (six `0xFF` bytes, then the MAC 16 times)
+  and broadcasts it to ports 9 and 7, three times per address, plus a best-effort
+  unicast.
+- **Auth** uses `crypto.scrypt` for the password, random session IDs stored as
+  SHA-256 hashes, and constant-time comparisons throughout.
+- **Discovery** runs a ping sweep of your `/24` with 48 workers, then reads the
+  ARP table and reverse-DNS the responders.
 
-Because the server is the one doing the work, the browser only ever talks to
-`localhost` (or your LAN IP) — there is no outbound internet call anywhere in the
-code.
+There is no outbound internet call anywhere in the code.
 
 ## ⚙️ Configuration
 
-Everything is optional; sensible defaults are built in.
-
-| Variable       | Default   | Description                                        |
-| -------------- | --------- | -------------------------------------------------- |
-| `PORT`         | `4321`    | HTTP port                                          |
-| `HOST`         | `0.0.0.0` | Bind address (`127.0.0.1` for local access only)   |
-| `WOL_PORTS`    | `9,7`     | Comma-separated UDP ports for magic packets        |
-| `LOG_REQUESTS` | *(off)*   | Set to `1` to log every HTTP request               |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `4321` | HTTP port |
+| `HOST` | `0.0.0.0` | Bind address (`127.0.0.1` for local only) |
+| `AUTH_MODE` | `password` (or `none` on loopback) | `password`, `proxy`, `none` |
+| `WOLDOCK_USER` | `admin` | Admin username for setup / provisioning |
+| `WOLDOCK_PASSWORD` | — | Provision the password non-interactively |
+| `WOLDOCK_SETUP_CODE` | random | Pin the first-run setup code |
+| `SESSION_DAYS` | `30` | "Stay signed in" lifetime |
+| `TRUST_PROXY` | off | Trust `X-Forwarded-*` from a reverse proxy |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1` | Allowed proxy peers for `proxy` mode |
+| `PROXY_AUTH_HEADER` | `x-auth-request-user` | Identity header for proxy mode |
+| `WOL_PORTS` | `9,7` | UDP ports for magic packets |
+| `LOG_REQUESTS` | off | Log every HTTP request |
 
 ```bash
 PORT=8080 node server.js                 # macOS / Linux
@@ -179,261 +330,229 @@ set PORT=8080 && node server.js          # Windows cmd
 $env:PORT=8080; node server.js           # Windows PowerShell
 ```
 
-Your machine list lives in `data/machines.json`. Back it up, edit it, or delete it
-to start over:
+Files in `data/` (all git-ignored):
 
-```json
-{
-  "version": 1,
-  "machines": [
-    {
-      "id": "0f0c5f0e-...",
-      "name": "TrueNAS",
-      "ip": "192.168.1.60",
-      "mac": "0C:C4:7A:8E:5D:21",
-      "broadcast": "255.255.255.255",
-      "createdAt": "2026-01-01T10:00:00.000Z",
-      "updatedAt": "2026-01-01T10:00:00.000Z"
-    }
-  ]
-}
-```
+| File | Contents |
+| --- | --- |
+| `machines.json` | Your machines, notes, links, favorites, last seen |
+| `auth.json` | Username, scrypt salt and hash |
+| `sessions.json` | Hashed session IDs and expiry |
+| `tokens.json` | Hashed API tokens |
 
 ## 💤 Enabling Wake-on-LAN on a machine
 
-The dashboard can only wake machines that are already configured to be woken.
-This part happens on the **target machine**, once:
+The dashboard can only wake machines that are configured to be woken. This part
+happens on the **target**, once:
 
 <details>
 <summary><b>BIOS / UEFI</b></summary>
 
-Enable one of **Wake on LAN**, **Power On by PCI-E/PCI**, **Resume by LAN** or
-**ErP disabled** (depending on the vendor). Every motherboard names it
-differently, and some need `ErP`/`Deep Sleep` turned *off* for the NIC to stay
-powered in standby.
+Enable **Wake on LAN**, **Power On by PCI-E/PCI** or **Resume by LAN**. Every
+vendor names it differently, and some need `ErP`/`Deep Sleep` turned *off* so the
+NIC keeps power in standby.
 
-- **HP** — *Advanced → Power Management Options → S5 Wake on LAN* (sometimes
-  "Remote Wake"), and disable *Deep Sleep*.
-- **Dell** — *Power Management → Wake on LAN/WLAN → LAN Only*.
-- **Lenovo** — *Power → Automatic Power On → Wake on LAN*.
+- **HP** — *Advanced → Power Management Options → S5 Wake on LAN*, disable *Deep Sleep*
+- **Dell** — *Power Management → Wake on LAN/WLAN → LAN Only*
+- **Lenovo** — *Power → Automatic Power On → Wake on LAN*
 </details>
 
 <details>
 <summary><b>Windows</b></summary>
 
-1. Device Manager → your network adapter → **Properties**
+1. Device Manager → your adapter → **Properties**
 2. **Power Management** → allow this device to wake the computer
 3. **Advanced** → *Wake on Magic Packet* → **Enabled**
-4. **Advanced** → *Wake on pattern match* → **Disabled** (avoids spurious wakes)
-5. Turn off **Fast Startup** (Control Panel → Power Options → *Choose what the
-   power buttons do*) — it is a common cause of "wake works from off, not from
-   sleep".
+4. Optional: *Wake on pattern match* → **Disabled**
 
-Then run `powercfg /devicequery wake_armed` and check your adapter is listed.
+Check with `powercfg /devicequery wake_armed`. If wake works from sleep but not
+from shutdown, turn off **Fast Startup**:
+
+```bat
+powercfg /h off
+shutdown /s /f /t 0
+```
 </details>
 
 <details>
 <summary><b>Linux</b></summary>
 
 ```bash
-sudo ethtool -s eth0 wol g          # test it
-sudo ethtool eth0 | grep Wake-on    # should say: Wake-on: g
+sudo ethtool -s eth0 wol g
+sudo ethtool eth0 | grep Wake-on     # Wake-on: g
 ```
 
-Make it permanent with NetworkManager:
-
-```ini
-# /etc/NetworkManager/conf.d/wake-on-lan.conf
-[connection]
-ethernet.wake-on-lan = 64
-```
-
-or with a small systemd unit running `ethtool -s eth0 wol g` at boot.
+Persist it with NetworkManager (`ethernet.wake-on-lan = 64`) or a systemd unit
+running the `ethtool` command at boot.
 </details>
 
 **Requirements that trip people up:**
 
-- **Wired Ethernet only.** Wake-on-Wi-Fi is vendor-specific and almost never
-  works.
-- The machine needs **standby power** (plugged in, PSU switch on). A machine on a
-  switched-off power strip cannot be woken.
-- The **MAC must match** the NIC that is actually connected — a motherboard with
-  two NICs may wake only on one.
-
-> **Windows "Shut down" is often hibernation.** With Fast Startup enabled, the
-> Start menu's *Shut down* saves the kernel session, and many NICs will not wake
-> from that state even when WOL works from sleep. Test a true S5 wake with:
->
-> ```bat
-> shutdown /s /f /t 0
-> ```
->
-> If that wakes the machine but the Start menu does not, turn off Fast Startup —
-> or shut down with that command from then on.
+- **Wired Ethernet only.** Wake-on-Wi-Fi is vendor-specific and rarely works.
+- The machine needs **standby power** — a switched-off power strip cannot be woken.
+- The **MAC must match** the NIC that is actually connected.
 
 ## 🔍 Troubleshooting
 
-### First: prove the packet reaches your LAN
+### The target does not wake
 
-Run the bundled listener on a **second machine that is switched on and on the same
-network** — a Raspberry Pi, a NAS, a laptop:
+Run the bundled listener on a second machine on the same LAN and press **Wake**:
 
 ```bash
 node tools/wol-listen.js
 ```
 
-Press **Wake** in the dashboard. The listener prints every magic packet it sees:
+- **A `MAGIC PACKET` line appears** → delivery works; the problem is on the target
+  (BIOS, NIC settings, Fast Startup).
+- **Nothing appears** → network problem: different VLAN, Wi-Fi isolation, wrong
+  broadcast address, or the listener's firewall.
 
-```
-[14:02:11] MAGIC PACKET  C8:D3:FF:BA:57:4A  from 192.168.1.169:53412  (102 bytes, UDP 9)
-```
+Use an unprivileged port on both sides if UDP 9 is blocked:
+`PORT=9999 node tools/wol-listen.js` and `WOL_PORTS=9999 node server.js`.
 
-- **A packet arrives** → delivery works, and the problem is on the target machine
-  (BIOS, NIC settings, Fast Startup). Work through the checklist below.
-- **Nothing arrives** → it is a network problem: different VLAN, Wi-Fi isolation,
-  wrong broadcast address, or the listener's firewall blocking UDP 9 on Windows.
-
-If UDP 9 is blocked or needs privileges, use an unprivileged port on both sides:
-
-```bash
-PORT=9999 node tools/wol-listen.js        # listener
-WOL_PORTS=9999 node server.js             # dashboard
-```
-
-### The target machine does not wake
-
-| Symptom | Likely cause | Fix |
-| --- | --- | --- |
-| Machine shows **Offline** but it is running | Its firewall drops ICMP echo requests (Windows does by default) | Allow *File and Printer Sharing (Echo Request)*, or accept that ping status only works for pingable hosts |
-| **Wake** succeeds but nothing happens | WOL disabled in BIOS/NIC, wrong MAC, or no standby power | Re-check the sections above; verify the MAC with `arp -a` |
-| Wakes from sleep, not from shutdown | Fast Startup / ErP deep sleep, or a NIC that only supports S3 | Disable Fast Startup and BIOS "Deep Sleep"; see below |
-| Wake works only on the same subnet | Routers do not forward broadcasts by default | Put the dashboard on the same VLAN, or set the target subnet's broadcast under **Advanced** and allow directed broadcast |
-| **Detect** finds no MAC | Host is off, on another subnet, or not yet in the ARP table | Power it on, ping it once, retry — or type the MAC manually |
-| `Port 4321 is already in use` | Another instance is running | `PORT=8081 node server.js` |
-| Dashboard unreachable from phone | Firewall or wrong bind address | Allow Node.js on private networks; keep `HOST=0.0.0.0` |
-| Docker container cannot wake anything | Bridge networking cannot broadcast to the LAN | Use `network_mode: host` on Linux |
-
-Still stuck? [Open an issue](https://github.com/YOUR_USERNAME/homelab-dashboard/issues)
-with your OS, the machine's `ethtool` output or NIC settings, and whether ping
-works.
+| Symptom | Fix |
+| --- | --- |
+| Shows **Offline** but the machine is up | Its firewall blocks ICMP (Windows default). Allow *File and Printer Sharing (Echo Request)* |
+| Wake does nothing, packet is delivered | WOL disabled in BIOS/NIC, wrong MAC, or no standby power |
+| Wake works on the same subnet only | Routers drop broadcasts. Same VLAN, or set the subnet broadcast under **Advanced** |
+| **Detect** finds no MAC | Host off or not in ARP. Power it on, ping once, retry |
+| Login loop behind a proxy | Set `TRUST_PROXY=1`, and make sure nginx sends `X-Forwarded-Proto` |
+| Logged out after every restart | Sessions are stored in `data/sessions.json`; make sure `data/` is a writable volume |
+| `429 Too many attempts` | Five wrong passwords. Wait 30 seconds; the delay doubles up to 15 minutes |
+| Setup code rejected | It changes on every restart and is printed at startup; check the console |
+| PWA will not install | Service workers need HTTPS (or localhost) |
 
 ## 🔌 API
 
-The UI is just a client of this small JSON API, so you can script your lab with
-it.
+Every endpoint except `/api/health` and `/api/auth/*` requires a session cookie or
+`Authorization: Bearer <token>`.
 
-| Method   | Endpoint                 | Description                                        |
-| -------- | ------------------------ | -------------------------------------------------- |
-| `GET`    | `/api/machines`          | List machines                                      |
-| `POST`   | `/api/machines`          | Add a machine — `{ name, ip, mac, broadcast? }`    |
-| `PUT`    | `/api/machines/:id`      | Update a machine                                   |
-| `DELETE` | `/api/machines/:id`      | Remove a machine                                   |
-| `POST`   | `/api/machines/:id/wake` | Send a magic packet                                |
-| `POST`   | `/api/wake-all`          | Wake every machine                                 |
-| `GET`    | `/api/status`            | Ping all machines (`?force=1` bypasses the cache)  |
-| `GET`    | `/api/detect?ip=1.2.3.4` | Look up a MAC address in the ARP table             |
-| `GET`    | `/api/network`           | Local interfaces, addresses and broadcast hints    |
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Liveness, version; public |
+| `GET` | `/api/auth/status` | Mode, session state, `needsSetup` |
+| `POST` | `/api/auth/login` | `{ username, password, remember }` |
+| `POST` | `/api/auth/setup` | `{ code, username, password }` |
+| `POST` | `/api/auth/logout` | Clear the session |
+| `GET` | `/api/machines` | List machines |
+| `POST` | `/api/machines` | Add `{ name, ip, mac, notes?, url?, favorite? }` |
+| `PATCH` | `/api/machines/:id` | Partial update |
+| `PUT` | `/api/machines/:id` | Replace a machine |
+| `DELETE` | `/api/machines/:id` | Remove a machine |
+| `POST` | `/api/machines/:id/wake` | Send the magic packet |
+| `POST` | `/api/wake-all` | Wake every machine |
+| `GET` | `/api/status` | Ping all machines (`?force=1`) |
+| `GET` | `/api/discover` | Scan the local `/24` |
+| `GET` | `/api/detect?ip=1.2.3.4` | Look up a MAC in the ARP table |
+| `GET` | `/api/network` | Interfaces and broadcast hints |
+| `GET` | `/api/tokens` | List tokens (metadata only) |
+| `POST` | `/api/tokens` | Create `{ name }`, returns the raw token once |
+| `DELETE` | `/api/tokens/:id` | Revoke a token |
 
 ```bash
-# wake the NAS from a cron job or another script
-curl -X POST http://localhost:4321/api/machines/<id>/wake
+# wake the NAS from a cron job
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  http://localhost:4321/api/machines/<id>/wake
 
-# is everything reachable?
-curl -s http://localhost:4321/api/status | jq '.status | to_entries[] | "\(.key): \(.value.online)"'
+# session login from a script
+curl -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"…"}' \
+  http://localhost:4321/api/auth/login
 ```
 
-Errors return `{ "error": "message" }` with a `400`, `404` or `502` status.
+Errors return `{ "error": "message" }` with `400`, `401`, `403`, `404`, `409`,
+`429` or `502`.
 
 ## 📁 Project structure
 
 ```
-homelab-dashboard/
-├── server.js               HTTP server · WOL sender · ping + ARP helpers
+woldock/
+├── server.js               HTTP server, WOL, ping, discovery, routes
+├── lib/
+│   └── auth.js             scrypt, sessions, tokens, rate limiting, proxy mode
 ├── public/
-│   ├── index.html          Markup, dialog and card template
-│   ├── styles.css          Dark theme, responsive layout
-│   └── app.js              State, rendering, polling, dialogs
-├── data/
-│   └── machines.json       Your machine list (git-ignored, created on first run)
-├── docs/                   Screenshots used in this README
-├── tools/
-│   └── wol-listen.js       Diagnostic: listen for magic packets on the LAN
+│   ├── index.html          Dashboard markup and templates
+│   ├── styles.css          Dark theme, cards, dialogs
+│   ├── app.js              State, rendering, polling, discovery
+│   ├── login.html/.css/.js Login and first-run setup
+│   ├── manifest.webmanifest
+│   ├── sw.js               Network-first service worker
+│   └── icons/              Generated app icons
+├── data/                   machines, auth, sessions, tokens (git-ignored)
+├── deploy/
+│   ├── nginx.conf          Ready-to-edit reverse proxy
+│   └── Caddyfile           Minimal alternative
+├── tools/wol-listen.js     Diagnostic magic packet listener
+├── .github/workflows/ci.yml
 ├── Dockerfile
 ├── docker-compose.yml
-├── start.cmd               Windows launcher (no npm needed)
-├── README.md
-├── CONTRIBUTING.md
-├── LICENSE
-└── package.json
+├── start.cmd
+├── SECURITY.md
+└── README.md
 ```
 
-Roughly 2,100 lines in total, and more than half of it is CSS and markup.
+Roughly 4,300 lines including styles, docs and the login screen.
 
 ## 🛠️ Development
 
-There is no build step, no bundler and no test runner to install.
+No build step, no bundler, no test runner to install.
 
 ```bash
-node server.js                  # start with your edits
-LOG_REQUESTS=1 node server.js   # log every request while debugging
+node server.js                        # start with auth as configured
+AUTH_MODE=none node server.js         # skip login while iterating
+LOG_REQUESTS=1 node server.js         # log every request
 ```
 
-- **Backend** — plain CommonJS, Node built-ins only. Keep it that way if you can;
-  a pull request that adds an npm dependency needs a very good reason.
-- **Frontend** — vanilla ES2020+ loaded from a plain `<script>` tag, no framework.
-  `public/app.js` holds a small `state` object and updates cards in place, so
-  polling never re-creates the DOM.
-- **Style** — match the existing formatting; meaningful variable names; comments
-  only where the *why* is not obvious.
+- **Backend** — CommonJS, Node built-ins only. A PR adding an npm dependency
+  needs a very good reason.
+- **Frontend** — vanilla ES2020+ in a plain `<script>`. Cards are updated in
+  place, never re-created, so polling does not animate the grid.
+- **Auth** — keep it dependency-free and constant-time. Any change to cookies,
+  hashing or gating deserves a security note in the PR.
+- **Style** — two-space indent, single quotes, comments for the *why*.
 
-Manual test pass before a PR: add a machine, detect its MAC, refresh status, wake
-it, edit it, search for it, delete it, and reload the page to confirm persistence.
+Manual pass before a PR: set a password, sign out, sign in, add/edit/delete a
+machine, discover, wake, toggle a favorite, search, restart and confirm the
+session survives.
 
 ## 🗺️ Roadmap
 
-- [ ] TCP port check as a status fallback for hosts that block ICMP
-- [ ] Groups/tags and drag-to-reorder
-- [ ] Shutdown/restart actions over SSH
-- [ ] Optional basic-auth or reverse-proxy-friendly token
-- [ ] Uptime history and wake log
-- [ ] Prometheus metrics endpoint
+- [ ] Power off / restart over SSH, per machine, opt-in
+- [ ] Wake and shutdown schedules, plus start sequences
+- [ ] Activity log and uptime history (SQLite for events only)
+- [ ] Prometheus `/metrics` and MQTT/Home Assistant bridge
+- [ ] TOTP two-factor authentication
+- [ ] Docker images on GHCR, multi-arch
 
 Ideas and votes are welcome in
-[Discussions](https://github.com/YOUR_USERNAME/homelab-dashboard/discussions).
+[Discussions](https://github.com/YOUR_USERNAME/woldock/discussions).
 
 ## 🔒 Security
 
-This is a **trusted-LAN tool**. By design it has no authentication, and it binds
-to `0.0.0.0` so your phone can reach it.
+The full model is in [SECURITY.md](SECURITY.md). The short version:
 
-- Anyone on your network can wake machines and edit the list.
-- Do **not** port-forward it to the internet. If you need remote access, put it
-  behind a VPN (WireGuard, Tailscale) or a reverse proxy with authentication.
-- To keep it strictly local: `HOST=127.0.0.1 node server.js`.
-- The server validates IP/MAC input and never passes user data through a shell.
+- Never expose the raw app port. Terminate TLS at a proxy and prefer a VPN.
+- `TRUST_PROXY=1` only behind a proxy you control.
+- Use a unique password; tokens for automation.
+- There is no 2FA and no multi-user role model yet.
 
-If you find a security issue, please **do not** open a public issue — use GitHub's
-[private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)
-on the repository instead.
+Report vulnerabilities privately via GitHub's security advisory feature — not in a
+public issue.
 
 ## 🤝 Contributing
 
 Contributions are welcome — bug reports, docs fixes, and small focused pull
-requests especially.
+requests especially. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-1. Fork the repo and create a branch: `git checkout -b fix/wake-on-linux`
-2. Make your change and test it by hand (see [Development](#-development))
+1. Fork and branch: `git checkout -b fix/wake-on-linux`
+2. Test by hand (see [Development](#-development))
 3. Keep the diff focused; one concern per PR
-4. Open the PR and describe what you tested, including your OS
-
-Please be kind, assume good intent, and remember that homelab hardware varies
-wildly — include your OS and network setup in bug reports.
+4. Describe what you tested, including your OS and whether a proxy is involved
 
 ## 📄 License
 
 [MIT](LICENSE) © 2026 Aakash
 
-Use it, fork it, ship it, sell it — just keep the copyright notice.
+Use it, fork it, ship it — just keep the copyright notice.
 
 ---
 

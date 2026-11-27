@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0b1210">
+  <title>Sign in · WoLDock</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1210'/%3E%3Cpath d='M9 21h14M9 16h14M9 11h14' stroke='%234ade80' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="login.css">
+  <script src="login.js" defer></script>
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+
+  <main class="auth">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M12 3v9"/>
+          <path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>
+        </svg>
+      </span>
+      <div>
+        <h1>WoLDock</h1>
+        <p>Wake-on-LAN control</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <header>
+        <h2 id="auth-title">Sign in</h2>
+        <p id="auth-sub">Enter your admin password to continue.</p>
+      </header>
+
+      <p class="loading" id="auth-loading">Checking session…</p>
+
+      <form id="login-form" novalidate hidden>
+        <label for="login-user">Username</label>
+        <input id="login-user" name="username" type="text" autocomplete="username" value="admin" required>
+
+        <label for="login-pass">Password</label>
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+
+        <label class="remember" for="login-remember">
+          <input id="login-remember" type="checkbox" checked>
+          <span>Stay signed in for 30 days</span>
+        </label>
+
+        <p class="error" id="login-error" role="alert" hidden></p>
+        <button class="btn" type="submit">Sign in</button>
+      </form>
+
+      <form id="setup-form" novalidate hidden>
+        <p class="notice">
+          First run. Enter the setup code printed in the server console, then choose an admin password.
+        </p>
+
+        <label for="setup-code">Setup code</label>
+        <input id="setup-code" name="code" type="text" autocomplete="one-time-code" placeholder="A1B2C3D4" spellcheck="false" class="mono" required>
+
+        <label for="setup-user">Username</label>
+        <input id="setup-user" name="username" type="text" autocomplete="username" value="admin" required>
+
+        <label for="setup-pass">Password</label>
+        <input id="setup-pass" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        <p class="hint">At least 8 characters.</p>
+
+        <label for="setup-confirm">Confirm password</label>
+        <input id="setup-confirm" name="confirm" type="password" autocomplete="new-password" required>
+
+        <p class="error" id="setup-error" role="alert" hidden></p>
+        <button class="btn" type="submit">Create admin account</button>
+      </form>
+    </div>
+
+    <p class="foot">WoLDock · wake your homelab from anywhere</p>
+  </main>
+</body>
+</html>

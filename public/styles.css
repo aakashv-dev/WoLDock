@@ -163,6 +163,20 @@ html {
 
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 
+.topbar-icon {
+  width: 36px;
+  height: 36px;
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+}
+
+.topbar-icon:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
 /* ------------------------------------------------------------------
    Buttons
    ------------------------------------------------------------------ */

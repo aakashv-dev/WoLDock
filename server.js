@@ -19,12 +19,71 @@ const dns = require('node:dns');
 const dgram = require('node:dgram');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { Auth, AuthError, SESSION_COOKIE } = require('./lib/auth');
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const PORT = Number(process.env.PORT) || 4321;
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'machines.json');
+
+const AUTH_MODE = (process.env.AUTH_MODE || (LOOPBACK_HOSTS.has(HOST) ? 'none' : 'password')).toLowerCase();
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const TRUSTED_PROXIES = (process.env.TRUSTED_PROXIES || '127.0.0.1,::1')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean);
+const PROXY_AUTH_HEADER = process.env.PROXY_AUTH_HEADER || 'x-auth-request-user';
+const REMEMBER_DAYS = Math.max(1, Math.min(365, Number(process.env.SESSION_DAYS) || 30));
+const VERSION = require('./package.json').version;
+
+let auth = null;
+
+const CSP = [
+  "default-src 'self'",
+  "img-src 'self' data:",
+  "style-src 'self'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function applySecurityHeaders(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Content-Security-Policy', CSP);
+  if (auth?.isSecure(req)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+function setSessionCookie(req, res, session) {
+  const parts = [
+    `${SESSION_COOKIE}=${session.token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Strict',
+  ];
+  if (session.maxAgeSeconds) parts.push(`Max-Age=${session.maxAgeSeconds}`);
+  if (auth?.isSecure(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0'];
+  if (auth?.isSecure(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
 
 const DEFAULT_BROADCAST = '255.255.255.255';
 const WAKE_PORTS = (process.env.WOL_PORTS || '9,7')
@@ -494,6 +553,87 @@ async function handleApi(req, res, url) {
   const { pathname } = url;
   const method = req.method || 'GET';
 
+  // GET /api/health — public, for probes and uptime checks.
+  if (pathname === '/api/health' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, name: 'WoLDock', version: VERSION });
+  }
+
+  // GET /api/auth/status
+  if (pathname === '/api/auth/status' && method === 'GET') {
+    const session = auth?.authenticate(req) || null;
+    return sendJson(res, 200, {
+      mode: AUTH_MODE,
+      authenticated: Boolean(session),
+      user: session?.user ?? null,
+      needsSetup: Boolean(auth?.needsSetup),
+    });
+  }
+
+  // POST /api/auth/login
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    const body = await readJsonBody(req);
+    try {
+      const session = await auth.login({
+        username: body.username,
+        password: body.password,
+        remember: Boolean(body.remember),
+        ip: auth.clientIp(req),
+      });
+      setSessionCookie(req, res, session);
+      return sendJson(res, 200, {
+        ok: true,
+        user: session.user,
+        expiresAt: new Date(session.expiresAt).toISOString(),
+      });
+    } catch (error) {
+      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      throw error;
+    }
+  }
+
+  // POST /api/auth/setup — first-run account creation.
+  if (pathname === '/api/auth/setup' && method === 'POST') {
+    const body = await readJsonBody(req);
+    try {
+      const session = await auth.setup({
+        code: body.code,
+        username: body.username,
+        password: body.password,
+        ip: auth.clientIp(req),
+      });
+      setSessionCookie(req, res, session);
+      return sendJson(res, 200, { ok: true, user: session.user });
+    } catch (error) {
+      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      throw error;
+    }
+  }
+
+  // POST /api/auth/logout
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    auth?.logout(req);
+    clearSessionCookie(req, res);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // API tokens for scripts and cron jobs.
+  if (pathname === '/api/tokens' && method === 'GET') {
+    return sendJson(res, 200, { tokens: auth.listTokens() });
+  }
+
+  if (pathname === '/api/tokens' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const created = await auth.createToken(body.name);
+    return sendJson(res, 201, created);
+  }
+
+  const tokenRoute = /^\/api\/tokens\/([0-9a-f-]{36})$/i.exec(pathname);
+  if (tokenRoute && method === 'DELETE') {
+    const removed = await auth.revokeToken(tokenRoute[1]);
+    if (!removed) return sendJson(res, 404, { error: 'Token not found' });
+    return sendJson(res, 200, { ok: true });
+  }
+
   // GET /api/machines
   if (pathname === '/api/machines' && method === 'GET') {
     return sendJson(res, 200, { machines });
@@ -643,7 +783,9 @@ const MIME = {
 };
 
 async function serveStatic(req, res, url) {
-  const requested = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+  const pathname = url.pathname;
+  const requested =
+    pathname === '/' ? '/index.html' : pathname === '/login' ? '/login.html' : decodeURIComponent(pathname);
   const resolved = path.resolve(PUBLIC_DIR, `.${requested}`);
 
   if (!resolved.startsWith(PUBLIC_DIR)) {
@@ -655,7 +797,7 @@ async function serveStatic(req, res, url) {
     const data = await fs.readFile(resolved);
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(resolved).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': path.basename(resolved) === 'login.html' ? 'no-store' : 'no-cache',
     });
     res.end(data);
   } catch {
@@ -670,9 +812,40 @@ async function serveStatic(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   const started = Date.now();
+  applySecurityHeaders(req, res);
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    if (url.pathname.startsWith('/api/')) {
+    const { pathname } = url;
+
+    // SameSite=Strict is the primary CSRF guard; reject mismatched Origins too.
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin;
+      if (origin) {
+        let originHost = null;
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          originHost = null;
+        }
+        if (!originHost || originHost !== req.headers.host) {
+          return sendJson(res, 403, { error: 'Cross-origin request blocked' });
+        }
+      }
+    }
+
+    if (auth?.requiresAuth) {
+      const session = auth.authenticate(req);
+      if (session) req.auth = session;
+      if (!session && !auth.isPublicPath(pathname)) {
+        if (pathname.startsWith('/api/')) {
+          return sendJson(res, 401, { error: 'Authentication required' });
+        }
+        const next = encodeURIComponent(pathname + url.search);
+        return redirect(res, `/login?next=${next}`);
+      }
+    }
+
+    if (pathname.startsWith('/api/')) {
       await handleApi(req, res, url);
     } else {
       await serveStatic(req, res, url);
@@ -689,6 +862,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+function authLabel() {
+  if (AUTH_MODE === 'none') return 'disabled (local only)';
+  if (AUTH_MODE === 'proxy') return `proxy header ${PROXY_AUTH_HEADER}`;
+  return auth?.needsSetup ? 'setup required' : 'password login';
+}
+
 async function main() {
   await loadMachines();
 
@@ -699,6 +878,17 @@ async function main() {
   } catch {
     await saveMachines();
   }
+
+  auth = new Auth({
+    dataDir: DATA_DIR,
+    mode: AUTH_MODE,
+    trustProxy: TRUST_PROXY,
+    proxyHeader: PROXY_AUTH_HEADER,
+    trustedProxies: TRUSTED_PROXIES,
+    rememberTtlMs: REMEMBER_DAYS * 24 * 60 * 60 * 1000,
+  });
+  await auth.load();
+  auth.watchDataFiles();
 
   server.listen(PORT, HOST, () => {
     const addresses = [];
@@ -712,17 +902,212 @@ async function main() {
     console.log(`  Local:    http://localhost:${PORT}`);
     for (const address of addresses) console.log(`  Network:  http://${address}:${PORT}`);
     console.log(`  Machines: ${machines.length} saved in data/machines.json`);
+    console.log(`  Auth:     ${authLabel()}`);
+
+    if (AUTH_MODE === 'none' && !LOOPBACK_HOSTS.has(HOST)) {
+      console.log('');
+      console.log('  ! AUTH_MODE=none on a network interface: anyone who can reach');
+      console.log('    this port can view and control the dashboard.');
+    }
+
+    if (auth.needsSetup) {
+      console.log('');
+      console.log('  First run: open the dashboard and create an admin account.');
+      console.log(`  Setup code: ${auth.setupCode}`);
+      console.log('  (The code changes when the server restarts.)');
+    }
+
+    console.log('');
     console.log('  Press Ctrl+C to stop.');
     console.log('');
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* CLI                                                                 */
+/* ------------------------------------------------------------------ */
+
+function ask(question) {
+  const readline = require('node:readline/promises');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return rl.question(question).finally(() => rl.close());
+}
+
+function askHidden(question) {
+  return new Promise((resolve) => {
+    const stdin = process.stdin;
+    process.stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+
+    let value = '';
+    const cleanup = () => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.removeListener('data', onData);
+    };
+
+    const onData = (chunk) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') {
+          cleanup();
+          process.stdout.write('\n');
+          resolve(value);
+          return;
+        }
+        if (char === '\u0003') {
+          cleanup();
+          process.stdout.write('\n');
+          process.exit(1);
+        }
+        if (char === '\u007f' || char === '\b') {
+          value = value.slice(0, -1);
+          continue;
+        }
+        value += char;
+      }
+    };
+
+    stdin.on('data', onData);
+  });
+}
+
+async function createCliAuth() {
+  const instance = new Auth({
+    dataDir: DATA_DIR,
+    mode: 'password',
+    rememberTtlMs: REMEMBER_DAYS * 24 * 60 * 60 * 1000,
+  });
+  await instance.load();
+  return instance;
+}
+
+async function cliSetPassword() {
+  const cli = await createCliAuth();
+  const fallbackUser = cli.credentials?.user || process.env.WOLDOCK_USER || 'admin';
+
+  const enteredUser = process.env.WOLDOCK_USER || (await ask(`Username [${fallbackUser}]: `)).trim();
+  const username = enteredUser || fallbackUser;
+
+  let password = process.env.WOLDOCK_PASSWORD || (await askHidden('New password: '));
+  if (!process.env.WOLDOCK_PASSWORD) {
+    const confirm = await askHidden('Confirm password: ');
+    if (password !== confirm) {
+      console.error('\n  Passwords do not match. Nothing changed.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  await cli.setCredentials(username, password);
+  console.log(`\n  Password set for "${username}". Existing sessions were signed out.`);
+}
+
+async function cliAddToken(name) {
+  const cli = await createCliAuth();
+  const created = await cli.createToken(name || 'cli token');
+  console.log('');
+  console.log(`  Token "${created.meta.name}" created. Copy it now, it is not shown again:`);
+  console.log('');
+  console.log(`    ${created.token}`);
+  console.log('');
+  console.log('  Send it as: Authorization: Bearer <token>');
+}
+
+async function cliListTokens() {
+  const cli = await createCliAuth();
+  const tokens = cli.listTokens();
+  if (!tokens.length) {
+    console.log('\n  No API tokens. Create one with --add-token "name".');
+    return;
+  }
+  console.log('');
+  for (const token of tokens) {
+    console.log(`  ${token.prefix}…  ${token.name}`);
+    console.log(`    id: ${token.id}  created: ${token.createdAt.slice(0, 10)}  last used: ${token.lastUsedAt ? token.lastUsedAt.slice(0, 10) : 'never'}`);
+  }
+  console.log('');
+}
+
+function printHelp() {
+  console.log(`
+  WoLDock
+
+  Usage:
+    node server.js                     start the dashboard
+    node server.js --set-password      set or reset the admin password
+    node server.js --add-token [name]  create an API token (printed once)
+    node server.js --list-tokens       list API tokens
+
+  Environment:
+    PORT=4321                HTTP port
+    HOST=0.0.0.0             bind address (127.0.0.1 for local only)
+    AUTH_MODE=password       password | proxy | none
+    WOLDOCK_USER=admin       admin username for setup/provisioning
+    WOLDOCK_PASSWORD=...     non-interactive password provisioning
+    WOLDOCK_SETUP_CODE=...   pin the first-run setup code
+    SESSION_DAYS=30          "remember me" lifetime
+    TRUST_PROXY=1            trust X-Forwarded-* from a reverse proxy
+    TRUSTED_PROXIES=127.0.0.1,::1
+    PROXY_AUTH_HEADER=x-auth-request-user
+    WOL_PORTS=9,7            Wake-on-LAN UDP ports
+    LOG_REQUESTS=1           log every request
+`);
+}
+
+function argValue(argv, flag) {
+  const inline = argv.find((arg) => arg.startsWith(`${flag}=`));
+  if (inline) return inline.slice(flag.length + 1);
+
+  const index = argv.indexOf(flag);
+  if (index < 0) return null;
+  const next = argv[index + 1];
+  return next && !next.startsWith('--') ? next : '';
+}
+
+async function shutdown(signal) {
+  console.log(`\n  ${signal} received, saving...`);
+  await auth?.flush();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`Port ${PORT} is already in use. Start with: set PORT=8080 && node server.js`);
+    console.error(`Port ${PORT} is already in use. Start with: PORT=8080 node server.js`);
     process.exit(1);
   }
   throw err;
 });
 
-main();
+async function run() {
+  const argv = process.argv.slice(2);
+
+  if (argv.includes('--help') || argv.includes('-h')) {
+    printHelp();
+    return;
+  }
+  if (argv.includes('--set-password')) {
+    await cliSetPassword();
+    return;
+  }
+  if (argv.some((arg) => arg === '--add-token' || arg.startsWith('--add-token='))) {
+    await cliAddToken(argValue(argv, '--add-token') || 'cli token');
+    return;
+  }
+  if (argv.includes('--list-tokens')) {
+    await cliListTokens();
+    return;
+  }
+
+  await main();
+}
+
+run().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,0 +1,14 @@
+# WoLDock behind Caddy
+#
+# Caddy obtains and renews TLS automatically, and sets X-Forwarded-* for you.
+# Start WoLDock with TRUST_PROXY=1 so Secure cookies and rate limiting work.
+
+woldock.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4321
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

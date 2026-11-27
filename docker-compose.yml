@@ -9,5 +9,10 @@ services:
     environment:
       PORT: 4321
       HOST: 0.0.0.0
+      # First run only: provision the admin account, then remove the password.
+      # WOLDOCK_USER: admin
+      # WOLDOCK_PASSWORD: change-me-please
+      # Behind a reverse proxy you control:
+      # TRUST_PROXY: "1"
     volumes:
       - ./data:/app/data

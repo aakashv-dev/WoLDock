@@ -1,4 +1,4 @@
-# Contributing to Homelab Dashboard
+# Contributing to WoLDock
 
 Thanks for wanting to help. This project is intentionally small, so a focused pull
 request is worth more than a large one.
@@ -29,8 +29,8 @@ troubleshooting table in the README covers the common ones.
 ## Development setup
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/homelab-dashboard.git
-cd homelab-dashboard
+git clone https://github.com/YOUR_USERNAME/woldock.git
+cd woldock
 node server.js
 ```
 

@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check
+        run: |
+          node --check server.js
+          node --check lib/auth.js
+          node --check public/app.js
+          node --check public/login.js
+          node --check public/sw.js
+          node -e "JSON.parse(require('fs').readFileSync('public/manifest.webmanifest', 'utf8'))"
+
+      - name: Smoke test with auth enabled
+        env:
+          WOLDOCK_USER: admin
+          WOLDOCK_PASSWORD: ci-password-123
+          PORT: 4321
+        run: |
+          node server.js > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4321/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/health)" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
+
+          curl -s -c cookies.txt -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"ci-password-123"}' \
+            http://127.0.0.1:4321/api/auth/login | grep -q '"ok":true'
+
+          test "$(curl -s -b cookies.txt -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "200"
+
+          # Security headers are applied to every response.
+          curl -sI http://127.0.0.1:4321/login | grep -qi 'x-frame-options: DENY'
+          curl -sI http://127.0.0.1:4321/login | grep -qi 'content-security-policy'
+
+          curl -s -b cookies.txt -X POST http://127.0.0.1:4321/api/auth/logout > /dev/null
+          test "$(curl -s -b cookies.txt -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
+
+          kill %1 || true
+
+      - name: Smoke test with auth disabled
+        env:
+          AUTH_MODE: none
+          HOST: 127.0.0.1
+          PORT: 4322
+        run: |
+          node server.js > server-none.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4322/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4322/api/machines)" = "200"
+          kill %1 || true
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          echo "--- auth server log ---"; cat server.log || true
+          echo "--- no-auth server log ---"; cat server-none.log || true

@@ -7,6 +7,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json server.js ./
+COPY lib ./lib
 COPY public ./public
 
 # The data directory must be writable by the unprivileged user.

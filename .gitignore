@@ -3,6 +3,7 @@ npm-debug.log*
 
 # Your machine list is personal — keep it out of the repo.
 data/machines.json
+data/*.json
 data/*.tmp
 
 .env
