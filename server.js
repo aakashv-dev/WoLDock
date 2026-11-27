@@ -15,6 +15,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const dns = require('node:dns');
 const dgram = require('node:dgram');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
@@ -48,7 +49,15 @@ async function loadMachines() {
     const raw = await fs.readFile(DATA_FILE, 'utf8');
     // Some editors (and PowerShell) write a UTF-8 BOM; JSON.parse rejects it.
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
-    if (Array.isArray(parsed.machines)) machines = parsed.machines;
+    if (Array.isArray(parsed.machines)) {
+      // Older files predate notes/url/favorite; fill in defaults.
+      machines = parsed.machines.map((machine) => ({
+        notes: '',
+        url: '',
+        favorite: false,
+        ...machine,
+      }));
+    }
   } catch (err) {
     if (err.code === 'ENOENT') return;
     console.warn(
@@ -166,13 +175,13 @@ function parsePingReply(stdout) {
   };
 }
 
-function pingHost(ip) {
+function pingHost(ip, timeoutMs = PING_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const args = IS_WINDOWS
-      ? ['-n', '1', '-w', String(PING_TIMEOUT_MS), ip]
-      : ['-c', '1', '-W', String(Math.ceil(PING_TIMEOUT_MS / 1000)), ip];
+      ? ['-n', '1', '-w', String(timeoutMs), ip]
+      : ['-c', '1', '-W', String(Math.max(1, Math.ceil(timeoutMs / 1000))), ip];
 
-    execFile('ping', args, { timeout: PING_TIMEOUT_MS + 1200, windowsHide: true }, (err, stdout) => {
+    execFile('ping', args, { timeout: timeoutMs + 1200, windowsHide: true }, (err, stdout) => {
       const reply = parsePingReply(stdout);
       if (!reply) return resolve({ online: false, ms: null, lessThan: false });
       resolve({ online: true, ...reply });
@@ -195,16 +204,32 @@ async function mapLimit(items, limit, fn) {
 }
 
 let statusCache = { at: 0, data: null };
+let lastSeenPersistedAt = 0;
 
 async function collectStatus(force = false) {
   const fresh = Date.now() - statusCache.at < STATUS_TTL_MS;
   if (!force && fresh && statusCache.data) return statusCache.data;
 
   const results = await mapLimit(machines, 12, (machine) => pingHost(machine.ip));
+  const checkedAt = new Date().toISOString();
   const data = {};
+  let seenChanged = false;
+
   machines.forEach((machine, index) => {
-    data[machine.id] = { ...results[index], checkedAt: new Date().toISOString() };
+    const result = results[index];
+    if (result.online) {
+      machine.lastSeenAt = checkedAt;
+      seenChanged = true;
+    }
+    data[machine.id] = { ...result, lastSeenAt: machine.lastSeenAt || null, checkedAt };
   });
+
+  // Persist "last seen" at most once a minute; losing up to a minute after a
+  // crash is harmless and it avoids rewriting the file every poll.
+  if (seenChanged && Date.now() - lastSeenPersistedAt > 60000) {
+    lastSeenPersistedAt = Date.now();
+    saveMachines();
+  }
 
   statusCache = { at: Date.now(), data };
   return data;
@@ -248,6 +273,94 @@ async function detectMac(ip) {
   await new Promise((r) => setTimeout(r, 600));
   mac = findMacInArp(await readArpTable(), ip);
   return mac;
+}
+
+function parseArpTable(table) {
+  const entries = new Map();
+  for (const line of table.split(/\r?\n/)) {
+    const match = MAC_IN_ARP.exec(line);
+    if (!match) continue;
+    const mac = normalizeMac(match[2]);
+    if (!mac || mac === 'FF:FF:FF:FF:FF:FF') continue;
+    if (!entries.has(match[1])) entries.set(match[1], mac);
+  }
+  return entries;
+}
+
+/* ------------------------------------------------------------------ */
+/* Subnet discovery                                                    */
+/* ------------------------------------------------------------------ */
+
+const DISCOVER_CONCURRENCY = 48;
+const DISCOVER_PING_TIMEOUT_MS = 450;
+
+function localIPv4() {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const nic of list || []) {
+      if (nic.family === 'IPv4' && !nic.internal) return nic;
+    }
+  }
+  return null;
+}
+
+function reverseName(ip) {
+  return Promise.race([
+    dns.promises.reverse(ip),
+    new Promise((resolve) => setTimeout(() => resolve([]), 700)),
+  ])
+    .then((names) => (Array.isArray(names) && names.length ? names[0] : ''))
+    .catch(() => '');
+}
+
+async function scanSubnet() {
+  const nic = localIPv4();
+  if (!nic) throw Object.assign(new Error('No IPv4 network interface found'), { status: 400 });
+
+  // Always scan the /24 around this host: predictable, fast, and never a huge
+  // sweep on a /16 network.
+  const network = ipToInt(nic.address) & 0xffffff00;
+  const ips = [];
+  for (let host = 1; host <= 254; host += 1) {
+    const ip = intToIp((network + host) >>> 0);
+    if (ip !== nic.address) ips.push(ip);
+  }
+
+  const results = await mapLimit(ips, DISCOVER_CONCURRENCY, (ip) =>
+    pingHost(ip, DISCOVER_PING_TIMEOUT_MS),
+  );
+  const arp = parseArpTable(await readArpTable());
+
+  const found = [];
+  ips.forEach((ip, index) => {
+    const online = results[index].online;
+    const mac = arp.get(ip) || null;
+    if (!online && !mac) return;
+    found.push({ ip, mac, online, name: '' });
+  });
+
+  await mapLimit(found, 16, async (host) => {
+    host.name = await reverseName(host.ip);
+  });
+
+  const existing = new Set(machines.map((machine) => machine.ip));
+  return {
+    subnet: `${intToIp(network)}/24`,
+    scanned: ips.length,
+    hosts: found
+      .map((host) => ({ ...host, added: existing.has(host.ip) }))
+      .sort((a, b) => ipToInt(a.ip) - ipToInt(b.ip)),
+  };
+}
+
+let discoveryPromise = null;
+
+function discoverSubnet() {
+  if (!discoveryPromise) {
+    discoveryPromise = scanSubnet().finally(() => {
+      discoveryPromise = null;
+    });
+  }
+  return discoveryPromise;
 }
 
 /* ------------------------------------------------------------------ */
@@ -330,12 +443,27 @@ async function wakeMachine(machine) {
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
+function normalizeHttpUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function validateMachineInput(body, existingId = null) {
   const errors = [];
   const ip = String(body.ip || '').trim();
   const mac = normalizeMac(body.mac);
-  let broadcast = String(body.broadcast || '').trim() || DEFAULT_BROADCAST;
+  const broadcast = String(body.broadcast || '').trim() || DEFAULT_BROADCAST;
+  const notes = String(body.notes || '').trim().slice(0, 500);
+  const favorite = Boolean(body.favorite);
   let name = String(body.name || '').trim();
+  let url = String(body.url || '').trim();
 
   if (!IPV4_RE.test(ip)) errors.push('Enter a valid IPv4 address, e.g. 192.168.1.50');
   if (!mac) errors.push('Enter a valid MAC address, e.g. AA:BB:CC:DD:EE:FF');
@@ -343,13 +471,19 @@ function validateMachineInput(body, existingId = null) {
   if (name.length > 60) errors.push('Name must be 60 characters or fewer');
   if (!name) name = ip || 'Unnamed machine';
 
+  if (url) {
+    const normalized = normalizeHttpUrl(url);
+    if (!normalized) errors.push('Web URL must start with http:// or https://');
+    else url = normalized;
+  }
+
   const duplicate = machines.find((m) => m.ip === ip && m.id !== existingId);
   if (duplicate && !errors.length) errors.push(`${ip} is already added as "${duplicate.name}"`);
 
   if (errors.length) {
     return { errors };
   }
-  return { value: { name, ip, mac, broadcast } };
+  return { value: { name, ip, mac, broadcast, notes, url, favorite } };
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,6 +559,12 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ip, mac });
   }
 
+  // GET /api/discover
+  if (pathname === '/api/discover' && method === 'GET') {
+    const result = await discoverSubnet();
+    return sendJson(res, 200, result);
+  }
+
   // GET /api/status
   if (pathname === '/api/status' && method === 'GET') {
     const force = url.searchParams.get('force') === '1';
@@ -449,6 +589,17 @@ async function handleApi(req, res, url) {
         });
       }
       return sendJson(res, 200, { ok: true, machine, ...result });
+    }
+
+    if (!action && method === 'PATCH') {
+      const body = await readJsonBody(req);
+      const { errors, value } = validateMachineInput({ ...machine, ...body }, id);
+      if (errors) return sendJson(res, 400, { error: errors[0], errors });
+
+      Object.assign(machine, value, { updatedAt: new Date().toISOString() });
+      await saveMachines();
+      statusCache = { at: 0, data: null };
+      return sendJson(res, 200, { machine });
     }
 
     if (!action && method === 'PUT') {
@@ -487,6 +638,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.woff2': 'font/woff2',
 };
 

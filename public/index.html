@@ -6,6 +6,12 @@
   <meta name="description" content="WoLDock — see which homelab machines are online and wake them with a magic packet.">
   <title>WoLDock</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1210'/%3E%3Cpath d='M9 21h14M9 16h14M9 11h14' stroke='%234ade80' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0b1210">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="WoLDock">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -27,6 +33,14 @@
     </div>
 
     <div class="topbar-actions">
+      <button id="discover-btn" class="btn btn-ghost" type="button" title="Scan the local network for devices">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="2"/>
+          <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>
+        </svg>
+        <span>Discover</span>
+      </button>
       <button id="refresh-btn" class="btn btn-ghost" type="button" title="Refresh status (R)">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
@@ -67,8 +81,9 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
-          <input id="search-input" type="search" placeholder="Filter by name or IP" autocomplete="off" aria-label="Filter machines">
+          <input id="search-input" type="search" placeholder="Search machines" autocomplete="off" aria-label="Search machines by name, IP, MAC or notes">
         </div>
+        <span id="filter-count" class="filter-count" hidden></span>
         <span id="last-checked" class="last-checked">never checked</span>
       </div>
     </section>
@@ -142,6 +157,17 @@
         <p class="hint">Needed for the magic packet. Detect reads it from this computer's ARP table.</p>
       </div>
 
+      <div class="field">
+        <label for="f-notes">Notes <span class="label-optional">optional</span></label>
+        <textarea id="f-notes" name="notes" rows="2" maxlength="500" placeholder="Anything worth remembering"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="f-url">Web URL <span class="label-optional">optional</span></label>
+        <input id="f-url" name="url" type="text" inputmode="url" placeholder="http://192.168.1.50:8006" autocomplete="off" spellcheck="false" class="mono">
+        <p class="hint">Shown as a link on the card, e.g. Proxmox, TrueNAS or iLO.</p>
+      </div>
+
       <details class="advanced">
         <summary>Advanced</summary>
         <div class="field">
@@ -174,6 +200,28 @@
     </footer>
   </dialog>
 
+  <!-- Network discovery -->
+  <dialog id="discover-dialog" class="dialog dialog-wide">
+    <header class="dialog-head">
+      <div>
+        <h2>Discover devices</h2>
+        <p id="discover-sub" class="dialog-sub">Scanning your local network…</p>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18"/>
+        </svg>
+      </button>
+    </header>
+
+    <div id="discover-list" class="discover-list" aria-live="polite"></div>
+
+    <footer class="dialog-foot">
+      <button id="rescan-btn" type="button" class="btn btn-ghost">Rescan</button>
+      <button type="button" class="btn btn-primary" data-close>Done</button>
+    </footer>
+  </dialog>
+
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
   <template id="card-template">
@@ -195,6 +243,9 @@
         </div>
       </dl>
 
+      <p class="card-notes js-notes" hidden></p>
+      <p class="card-seen js-seen" hidden></p>
+
       <div class="card-actions">
         <button type="button" class="btn btn-wake js-wake">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -202,16 +253,29 @@
           </svg>
           <span>Wake</span>
         </button>
-        <button type="button" class="icon-btn js-edit" title="Edit" aria-label="Edit machine">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>
-          </svg>
-        </button>
-        <button type="button" class="icon-btn js-delete" title="Remove" aria-label="Remove machine">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/>
-          </svg>
-        </button>
+        <div class="card-actions-end">
+          <a class="icon-btn js-link" target="_blank" rel="noopener noreferrer" title="Open web UI" aria-label="Open web UI" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              <path d="M15 3h6v6"/><path d="M10 14 21 3"/>
+            </svg>
+          </a>
+          <button type="button" class="icon-btn js-fav" title="Favorite" aria-label="Favorite" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn js-edit" title="Edit" aria-label="Edit machine">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn js-delete" title="Remove" aria-label="Remove machine">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </article>
   </template>

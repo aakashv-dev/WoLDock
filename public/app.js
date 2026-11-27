@@ -8,6 +8,7 @@ const API = {
   machines: '/api/machines',
   status: '/api/status',
   network: '/api/network',
+  discover: '/api/discover',
   detect: (ip) => `/api/detect?ip=${encodeURIComponent(ip)}`,
   wake: (id) => `/api/machines/${id}/wake`,
   wakeAll: '/api/wake-all',
@@ -37,9 +38,15 @@ const els = {
   statTotal: document.getElementById('stat-total'),
   lastChecked: document.getElementById('last-checked'),
   footerStatus: document.getElementById('footer-status'),
+  filterCount: document.getElementById('filter-count'),
   search: document.getElementById('search-input'),
   addBtn: document.getElementById('add-btn'),
   emptyAddBtn: document.getElementById('empty-add-btn'),
+  discoverBtn: document.getElementById('discover-btn'),
+  discoverDialog: document.getElementById('discover-dialog'),
+  discoverList: document.getElementById('discover-list'),
+  discoverSub: document.getElementById('discover-sub'),
+  rescanBtn: document.getElementById('rescan-btn'),
   refreshBtn: document.getElementById('refresh-btn'),
   wakeAllBtn: document.getElementById('wake-all-btn'),
   dialog: document.getElementById('machine-dialog'),
@@ -60,13 +67,17 @@ const fields = {
   name: document.getElementById('f-name'),
   ip: document.getElementById('f-ip'),
   mac: document.getElementById('f-mac'),
+  notes: document.getElementById('f-notes'),
+  url: document.getElementById('f-url'),
   broadcast: document.getElementById('f-broadcast'),
 };
 
 let editingId = null;
+let editingMachine = null;
 let pendingDeleteId = null;
 let pollTimer = null;
 let wakePollTimer = null;
+let discoveryBusy = false;
 const cards = new Map(); // id -> element
 
 /* ------------------------------------------------------------------
@@ -147,31 +158,60 @@ function statusLabel(machine) {
 }
 
 function sortedMachines() {
-  return [...state.machines].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  );
+  return [...state.machines].sort((a, b) => {
+    const byFavorite = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite));
+    if (byFavorite) return byFavorite;
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  });
 }
 
 function matchesFilter(machine) {
   if (!state.filter) return true;
   const needle = state.filter.toLowerCase();
-  return (
-    machine.name.toLowerCase().includes(needle) ||
-    machine.ip.toLowerCase().includes(needle) ||
-    machine.mac.toLowerCase().includes(needle)
-  );
+  return [machine.name, machine.ip, machine.mac, machine.notes, machine.url]
+    .join(' ')
+    .toLowerCase()
+    .includes(needle);
+}
+
+function relativeTime(iso) {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+
+  const seconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (seconds < 45) return 'just now';
+
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} d ago`;
+
+  return new Date(iso).toLocaleDateString();
 }
 
 function createCard(machine) {
   const node = els.template.content.firstElementChild.cloneNode(true);
-  node.dataset.id = machine.id;
+  const id = machine.id;
+  node.dataset.id = id;
 
   node.querySelector('.js-ip').textContent = machine.ip;
   node.querySelector('.js-mac').textContent = machine.mac;
 
-  node.querySelector('.js-wake').addEventListener('click', () => wakeMachine(machine.id));
-  node.querySelector('.js-edit').addEventListener('click', () => openEditDialog(machine));
-  node.querySelector('.js-delete').addEventListener('click', () => openDeleteDialog(machine));
+  // Handlers look the machine up at click time: editing replaces the object.
+  node.querySelector('.js-wake').addEventListener('click', () => wakeMachine(id));
+  node.querySelector('.js-fav').addEventListener('click', () => toggleFavorite(id));
+  node.querySelector('.js-edit').addEventListener('click', () => {
+    const current = state.machines.find((m) => m.id === id);
+    if (current) openEditDialog(current);
+  });
+  node.querySelector('.js-delete').addEventListener('click', () => {
+    const current = state.machines.find((m) => m.id === id);
+    if (current) openDeleteDialog(current);
+  });
 
   return node;
 }
@@ -186,6 +226,41 @@ function updateCard(node, machine) {
   node.dataset.state = current;
   node.querySelector('.status-dot').dataset.state = current;
   node.querySelector('.status-text').textContent = statusLabel(machine);
+
+  const favoriteButton = node.querySelector('.js-fav');
+  favoriteButton.classList.toggle('is-fav', Boolean(machine.favorite));
+  favoriteButton.setAttribute('aria-pressed', String(Boolean(machine.favorite)));
+  favoriteButton.title = machine.favorite ? 'Remove from favorites' : 'Add to favorites';
+
+  const link = node.querySelector('.js-link');
+  if (machine.url) {
+    link.href = machine.url;
+    link.title = machine.url;
+    link.hidden = false;
+  } else {
+    link.removeAttribute('href');
+    link.hidden = true;
+  }
+
+  const notes = node.querySelector('.js-notes');
+  if (machine.notes) {
+    notes.textContent = machine.notes;
+    notes.title = machine.notes;
+    notes.hidden = false;
+  } else {
+    notes.textContent = '';
+    notes.removeAttribute('title');
+    notes.hidden = true;
+  }
+
+  const seen = node.querySelector('.js-seen');
+  if (current === 'offline' && machine.lastSeenAt) {
+    seen.textContent = `Last seen ${relativeTime(machine.lastSeenAt)}`;
+    seen.hidden = false;
+  } else {
+    seen.textContent = '';
+    seen.hidden = true;
+  }
 
   // Waking is only an action when the machine is actually off.
   const wakeButton = node.querySelector('.js-wake');
@@ -255,6 +330,8 @@ function render() {
   els.noResults.hidden = !(total > 0 && visible.length === 0);
 
   els.wakeAllBtn.disabled = total === 0;
+  els.filterCount.hidden = !state.filter;
+  els.filterCount.textContent = state.filter ? `${visible.length} of ${total}` : '';
   els.lastChecked.textContent = state.lastChecked
     ? `updated ${formatClock(state.lastChecked)}`
     : 'never checked';
@@ -299,6 +376,7 @@ async function refreshStatus(force = true) {
 
     for (const machine of state.machines) {
       const status = state.status[machine.id];
+      if (status?.lastSeenAt) machine.lastSeenAt = status.lastSeenAt;
       if (status?.online && state.waking.has(machine.id)) {
         state.waking.delete(machine.id);
         toast(`${machine.name} is online`, 'success');
@@ -401,6 +479,23 @@ async function wakeMachine(id) {
   }
 }
 
+async function toggleFavorite(id) {
+  const machine = state.machines.find((m) => m.id === id);
+  if (!machine) return;
+
+  const favorite = !machine.favorite;
+  try {
+    const { machine: updated } = await api(`/api/machines/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ favorite }),
+    });
+    Object.assign(machine, updated);
+    render();
+  } catch (error) {
+    toast(`Could not update favorite: ${error.message}`, 'error');
+  }
+}
+
 async function wakeAll() {
   if (!state.machines.length) return;
 
@@ -439,6 +534,7 @@ function resetForm() {
 
 function openAddDialog() {
   editingId = null;
+  editingMachine = null;
   resetForm();
   els.dialogTitle.textContent = 'Add machine';
   els.dialogSub.textContent = 'Only the IP and MAC are required.';
@@ -449,6 +545,7 @@ function openAddDialog() {
 
 function openEditDialog(machine) {
   editingId = machine.id;
+  editingMachine = machine;
   resetForm();
   els.dialogTitle.textContent = 'Edit machine';
   els.dialogSub.textContent = machine.ip;
@@ -456,6 +553,8 @@ function openEditDialog(machine) {
   fields.name.value = machine.name;
   fields.ip.value = machine.ip;
   fields.mac.value = machine.mac;
+  fields.notes.value = machine.notes || '';
+  fields.url.value = machine.url || '';
   fields.broadcast.value = machine.broadcast && machine.broadcast !== '255.255.255.255' ? machine.broadcast : '';
   openDialog(els.dialog);
   fields.name.focus();
@@ -488,6 +587,9 @@ async function submitForm(event) {
     name: fields.name.value.trim(),
     ip: fields.ip.value.trim(),
     mac: fields.mac.value.trim(),
+    notes: fields.notes.value.trim(),
+    url: fields.url.value.trim(),
+    favorite: Boolean(editingMachine?.favorite),
     broadcast: fields.broadcast.value.trim() || '255.255.255.255',
   };
 
@@ -586,12 +688,126 @@ async function confirmDelete() {
 }
 
 /* ------------------------------------------------------------------
+   Network discovery
+   ------------------------------------------------------------------ */
+
+async function openDiscoverDialog() {
+  openDialog(els.discoverDialog);
+  await scanNetwork();
+}
+
+async function scanNetwork() {
+  if (discoveryBusy) return;
+  discoveryBusy = true;
+  els.rescanBtn.disabled = true;
+  els.discoverSub.textContent = 'Scanning your local network…';
+  els.discoverList.replaceChildren(
+    makeDiscoverMessage('Pinging every address on your subnet. This takes a few seconds…'),
+  );
+
+  try {
+    renderDiscovered(await api(API.discover));
+  } catch (error) {
+    els.discoverSub.textContent = 'Scan failed';
+    els.discoverList.replaceChildren(makeDiscoverMessage(error.message));
+  } finally {
+    discoveryBusy = false;
+    els.rescanBtn.disabled = false;
+  }
+}
+
+function makeDiscoverMessage(text) {
+  const message = document.createElement('p');
+  message.className = 'discover-empty';
+  message.textContent = text;
+  return message;
+}
+
+function renderDiscovered(result) {
+  const count = result.hosts.length;
+  els.discoverSub.textContent = `${count} ${count === 1 ? 'device' : 'devices'} on ${result.subnet}`;
+  els.discoverList.replaceChildren();
+
+  if (!count) {
+    els.discoverList.append(
+      makeDiscoverMessage('No devices answered. Check that you are on the same network.'),
+    );
+    return;
+  }
+
+  for (const host of result.hosts) {
+    const row = document.createElement('div');
+    row.className = 'discover-row';
+    if (!host.online) row.classList.add('is-idle');
+
+    const main = document.createElement('div');
+    main.className = 'discover-main';
+
+    const name = document.createElement('span');
+    name.className = 'discover-name';
+    name.textContent = host.name || host.ip;
+
+    const ip = document.createElement('span');
+    ip.className = 'discover-ip mono';
+    ip.textContent = host.ip;
+
+    const mac = document.createElement('span');
+    mac.className = 'discover-mac mono';
+    mac.textContent = host.mac || 'no MAC seen';
+
+    main.append(name, ip, mac);
+
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'btn btn-ghost btn-small';
+
+    if (host.added) {
+      action.textContent = 'Added';
+      action.disabled = true;
+    } else if (!host.mac) {
+      action.textContent = 'No MAC';
+      action.disabled = true;
+      action.title = 'A MAC address is required for Wake-on-LAN. Type it manually instead.';
+    } else {
+      action.textContent = 'Add';
+      action.addEventListener('click', () => addDiscoveredHost(host, action));
+    }
+
+    row.append(main, action);
+    els.discoverList.append(row);
+  }
+}
+
+async function addDiscoveredHost(host, button) {
+  button.disabled = true;
+  button.textContent = 'Adding…';
+
+  try {
+    const { machine } = await api(API.machines, {
+      method: 'POST',
+      body: JSON.stringify({ name: host.name || host.ip, ip: host.ip, mac: host.mac }),
+    });
+    state.machines.push({ notes: '', url: '', favorite: false, ...machine });
+    render();
+    refreshStatus(true);
+    button.textContent = 'Added';
+    toast(`${machine.name} added`, 'success');
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = 'Add';
+    toast(error.message, 'error', 6000);
+  }
+}
+
+/* ------------------------------------------------------------------
    Wiring
    ------------------------------------------------------------------ */
 
 function bindEvents() {
   els.addBtn.addEventListener('click', openAddDialog);
   els.emptyAddBtn.addEventListener('click', openAddDialog);
+  els.discoverBtn.addEventListener('click', openDiscoverDialog);
+  els.rescanBtn.addEventListener('click', scanNetwork);
   els.refreshBtn.addEventListener('click', () => refreshStatus(true));
   els.wakeAllBtn.addEventListener('click', wakeAll);
   els.form.addEventListener('submit', submitForm);
@@ -603,7 +819,7 @@ function bindEvents() {
     render();
   });
 
-  for (const dialog of [els.dialog, els.confirm]) {
+  for (const dialog of [els.dialog, els.confirm, els.discoverDialog]) {
     for (const button of dialog.querySelectorAll('[data-close]')) {
       button.addEventListener('click', () => closeDialog(dialog));
     }
@@ -614,6 +830,7 @@ function bindEvents() {
 
   els.dialog.addEventListener('close', () => {
     editingId = null;
+    editingMachine = null;
     resetForm();
   });
 
@@ -635,9 +852,19 @@ function bindEvents() {
   });
 }
 
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  window.addEventListener('load', () => {
+    // Plain http:// on the LAN is not a secure context, so this quietly does
+    // nothing there. The app works fine without it, just not installable.
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
 async function init() {
   bindEvents();
   render();
+  registerServiceWorker();
   await loadNetworkInfo();
   await loadMachines();
   await refreshStatus(true);
