@@ -23,7 +23,8 @@
   },
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "listen": "node tools/wol-listen.js"
   },
   "engines": {
     "node": ">=18"

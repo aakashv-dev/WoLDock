@@ -26,7 +26,12 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'machines.json');
 
 const DEFAULT_BROADCAST = '255.255.255.255';
-const WAKE_PORTS = [9, 7];
+const WAKE_PORTS = (process.env.WOL_PORTS || '9,7')
+  .split(',')
+  .map((port) => Number(port.trim()))
+  .filter((port) => Number.isInteger(port) && port > 0 && port < 65536);
+const WAKE_BURSTS = 3;
+const WAKE_BURST_GAP_MS = 250;
 const STATUS_TTL_MS = 4000;
 const PING_TIMEOUT_MS = 1200;
 
@@ -268,19 +273,34 @@ async function wakeMachine(machine) {
   add(directedBroadcastFor(machine.ip));
   add(DEFAULT_BROADCAST);
 
-  const attempts = [];
-  for (const address of addresses) {
-    for (const port of WAKE_PORTS) {
-      attempts.push({ address, port });
-    }
+  // Several bursts: some NICs and switches drop the first broadcast, and a
+  // repeated packet costs nothing.
+  const results = [];
+  for (let burst = 0; burst < WAKE_BURSTS; burst += 1) {
+    if (burst > 0) await new Promise((r) => setTimeout(r, WAKE_BURST_GAP_MS));
+    const round = await Promise.all(
+      addresses.flatMap((address) => WAKE_PORTS.map((port) => sendUdp(packet, port, address))),
+    );
+    results.push(...round);
   }
 
-  const results = await Promise.all(attempts.map((a) => sendUdp(packet, a.port, a.address)));
+  // Best-effort unicast straight at the host, for setups where broadcasts are
+  // filtered but the ARP entry still exists. Never counted as the wake result.
+  await Promise.all(WAKE_PORTS.map((port) => sendUdp(packet, port, machine.ip)));
+
+  const sent = results.filter((r) => r.ok).length;
+  console.log(
+    `[wake] ${machine.name} (${machine.mac}) -> ${addresses.join(', ')} ` +
+      `ports ${WAKE_PORTS.join(',')} x${WAKE_BURSTS} bursts: ${sent}/${results.length} sent`,
+  );
+
   return {
     mac: machine.mac,
-    sent: results.filter((r) => r.ok).length,
+    sent,
     total: results.length,
-    targets: [...new Set(addresses)],
+    bursts: WAKE_BURSTS,
+    ports: WAKE_PORTS,
+    targets: addresses,
     results,
   };
 }

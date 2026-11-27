@@ -42,7 +42,8 @@ answers "which boxes are awake, and can I wake the NAS?", this is for you.
 
 - **IP-first machine list** — add a machine by IPv4 address, give it a name, done.
 - **Wake-on-LAN** — sends the magic packet over UDP **9 and 7**, to both your
-  subnet broadcast and `255.255.255.255`, for maximum compatibility.
+  subnet broadcast and `255.255.255.255`, three times per address, for maximum
+  compatibility.
 - **MAC auto-detect** — one button reads the MAC address from your computer's ARP
   table, so you usually only type the IP.
 - **Live status** — ping every machine, show online/offline plus latency, refresh
@@ -150,7 +151,8 @@ flowchart LR
 - **Status** is `ping` from the dashboard host, run in parallel with a short
   timeout and cached for 4 seconds.
 - **Wake** builds the standard 102-byte packet — six `0xFF` bytes followed by the
-  target MAC repeated 16 times — and broadcasts it to ports 9 and 7.
+  target MAC repeated 16 times — and broadcasts it to ports 9 and 7, three times
+  per address, plus a best-effort unicast straight at the host.
 - **MAC detection** runs `arp -a` (Windows) or `arp -an` (macOS/Linux) and, if the
   entry is missing, pings the host first so the OS learns the MAC, then retries.
 
@@ -166,6 +168,7 @@ Everything is optional; sensible defaults are built in.
 | -------------- | --------- | -------------------------------------------------- |
 | `PORT`         | `4321`    | HTTP port                                          |
 | `HOST`         | `0.0.0.0` | Bind address (`127.0.0.1` for local access only)   |
+| `WOL_PORTS`    | `9,7`     | Comma-separated UDP ports for magic packets        |
 | `LOG_REQUESTS` | *(off)*   | Set to `1` to log every HTTP request               |
 
 ```bash
@@ -206,6 +209,11 @@ Enable one of **Wake on LAN**, **Power On by PCI-E/PCI**, **Resume by LAN** or
 **ErP disabled** (depending on the vendor). Every motherboard names it
 differently, and some need `ErP`/`Deep Sleep` turned *off* for the NIC to stay
 powered in standby.
+
+- **HP** — *Advanced → Power Management Options → S5 Wake on LAN* (sometimes
+  "Remote Wake"), and disable *Deep Sleep*.
+- **Dell** — *Power Management → Wake on LAN/WLAN → LAN Only*.
+- **Lenovo** — *Power → Automatic Power On → Wake on LAN*.
 </details>
 
 <details>
@@ -250,18 +258,58 @@ or with a small systemd unit running `ethtool -s eth0 wol g` at boot.
 - The **MAC must match** the NIC that is actually connected — a motherboard with
   two NICs may wake only on one.
 
+> **Windows "Shut down" is often hibernation.** With Fast Startup enabled, the
+> Start menu's *Shut down* saves the kernel session, and many NICs will not wake
+> from that state even when WOL works from sleep. Test a true S5 wake with:
+>
+> ```bat
+> shutdown /s /f /t 0
+> ```
+>
+> If that wakes the machine but the Start menu does not, turn off Fast Startup —
+> or shut down with that command from then on.
+
 ## 🔍 Troubleshooting
+
+### First: prove the packet reaches your LAN
+
+Run the bundled listener on a **second machine that is switched on and on the same
+network** — a Raspberry Pi, a NAS, a laptop:
+
+```bash
+node tools/wol-listen.js
+```
+
+Press **Wake** in the dashboard. The listener prints every magic packet it sees:
+
+```
+[14:02:11] MAGIC PACKET  C8:D3:FF:BA:57:4A  from 192.168.1.169:53412  (102 bytes, UDP 9)
+```
+
+- **A packet arrives** → delivery works, and the problem is on the target machine
+  (BIOS, NIC settings, Fast Startup). Work through the checklist below.
+- **Nothing arrives** → it is a network problem: different VLAN, Wi-Fi isolation,
+  wrong broadcast address, or the listener's firewall blocking UDP 9 on Windows.
+
+If UDP 9 is blocked or needs privileges, use an unprivileged port on both sides:
+
+```bash
+PORT=9999 node tools/wol-listen.js        # listener
+WOL_PORTS=9999 node server.js             # dashboard
+```
+
+### The target machine does not wake
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Machine shows **Offline** but it is running | Its firewall drops ICMP echo requests (Windows does by default) | Allow *File and Printer Sharing (Echo Request)*, or accept that ping status only works for pingable hosts |
 | **Wake** succeeds but nothing happens | WOL disabled in BIOS/NIC, wrong MAC, or no standby power | Re-check the sections above; verify the MAC with `arp -a` |
+| Wakes from sleep, not from shutdown | Fast Startup / ErP deep sleep, or a NIC that only supports S3 | Disable Fast Startup and BIOS "Deep Sleep"; see below |
 | Wake works only on the same subnet | Routers do not forward broadcasts by default | Put the dashboard on the same VLAN, or set the target subnet's broadcast under **Advanced** and allow directed broadcast |
 | **Detect** finds no MAC | Host is off, on another subnet, or not yet in the ARP table | Power it on, ping it once, retry — or type the MAC manually |
 | `Port 4321 is already in use` | Another instance is running | `PORT=8081 node server.js` |
 | Dashboard unreachable from phone | Firewall or wrong bind address | Allow Node.js on private networks; keep `HOST=0.0.0.0` |
 | Docker container cannot wake anything | Bridge networking cannot broadcast to the LAN | Use `network_mode: host` on Linux |
-| Wake after full shutdown fails, sleep works | Fast Startup / ErP settings | Disable Fast Startup, disable ErP deep sleep |
 
 Still stuck? [Open an issue](https://github.com/YOUR_USERNAME/homelab-dashboard/issues)
 with your OS, the machine's `ethtool` output or NIC settings, and whether ping
@@ -306,6 +354,8 @@ homelab-dashboard/
 ├── data/
 │   └── machines.json       Your machine list (git-ignored, created on first run)
 ├── docs/                   Screenshots used in this README
+├── tools/
+│   └── wol-listen.js       Diagnostic: listen for magic packets on the LAN
 ├── Dockerfile
 ├── docker-compose.yml
 ├── start.cmd               Windows launcher (no npm needed)

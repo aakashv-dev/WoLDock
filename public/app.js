@@ -330,7 +330,17 @@ function startWakeWatch() {
 
   wakePollTimer = setInterval(async () => {
     for (const [id, until] of state.waking) {
-      if (Date.now() > until) state.waking.delete(id);
+      if (Date.now() > until) {
+        state.waking.delete(id);
+        const machine = state.machines.find((m) => m.id === id);
+        if (machine && !state.status[id]?.online) {
+          toast(
+            `${machine.name} did not come online. Check Wake-on-LAN in its BIOS and NIC settings.`,
+            'warn',
+            8000,
+          );
+        }
+      }
     }
 
     if (!state.waking.size) {
@@ -361,9 +371,13 @@ async function wakeMachine(id) {
   }
 
   try {
-    await api(API.wake(id), { method: 'POST' });
+    const result = await api(API.wake(id), { method: 'POST' });
     state.waking.set(id, Date.now() + WAKE_WINDOW_MS);
-    toast(`Magic packet sent to ${machine.name}`, 'success');
+    toast(
+      `Magic packet sent to ${machine.name} · ${result.sent} packets to ${result.targets.join(' + ')}`,
+      'success',
+      5200,
+    );
     render();
     startWakeWatch();
     setTimeout(() => refreshStatus(true), 6000);
