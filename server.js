@@ -144,6 +144,25 @@ function directedBroadcastFor(ip) {
 
 const IS_WINDOWS = process.platform === 'win32';
 
+/**
+ * Extract latency from a ping reply. A genuine echo reply always carries a TTL
+ * field, unlike "Destination host unreachable", so that is the online signal.
+ */
+function parsePingReply(stdout) {
+  const line = String(stdout)
+    .split(/\r?\n/)
+    .find((entry) => /ttl=\d+/i.test(entry));
+  if (!line) return null;
+
+  const match = /([=<])\s*(\d+(?:[.,]\d+)?)\s*ms/i.exec(line);
+  if (!match) return { ms: null, lessThan: false };
+
+  return {
+    ms: Number(match[2].replace(',', '.')),
+    lessThan: match[1] === '<',
+  };
+}
+
 function pingHost(ip) {
   return new Promise((resolve) => {
     const args = IS_WINDOWS
@@ -151,10 +170,9 @@ function pingHost(ip) {
       : ['-c', '1', '-W', String(Math.ceil(PING_TIMEOUT_MS / 1000)), ip];
 
     execFile('ping', args, { timeout: PING_TIMEOUT_MS + 1200, windowsHide: true }, (err, stdout) => {
-      if (err) return resolve({ online: false, ms: null });
-      const match = /[=<]\s*(\d+(?:[.,]\d+)?)\s*ms/i.exec(String(stdout));
-      const ms = match ? Number(match[1].replace(',', '.')) : null;
-      resolve({ online: true, ms });
+      const reply = parsePingReply(stdout);
+      if (!reply) return resolve({ online: false, ms: null, lessThan: false });
+      resolve({ online: true, ...reply });
     });
   });
 }
