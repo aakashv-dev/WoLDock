@@ -51,6 +51,24 @@ jobs:
 
           test "$(curl -s -b cookies.txt -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "200"
 
+          # A second client, then change the password from the first one.
+          curl -s -c cookies2.txt -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"ci-password-123"}' \
+            http://127.0.0.1:4321/api/auth/login > /dev/null
+
+          curl -s -b cookies.txt -c cookies.txt -H 'Content-Type: application/json' \
+            -d '{"currentPassword":"ci-password-123","newPassword":"ci-password-456"}' \
+            http://127.0.0.1:4321/api/auth/password | grep -q '"ok":true'
+
+          # The caller keeps a fresh session; the other client is revoked.
+          test "$(curl -s -b cookies.txt -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "200"
+          test "$(curl -s -b cookies2.txt -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
+
+          # The old password no longer works.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"ci-password-123"}' \
+            http://127.0.0.1:4321/api/auth/login)" = "401"
+
           # Security headers are applied to every response.
           curl -sI http://127.0.0.1:4321/login | grep -qi 'x-frame-options: DENY'
           curl -sI http://127.0.0.1:4321/login | grep -qi 'content-security-policy'

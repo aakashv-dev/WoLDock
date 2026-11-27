@@ -59,6 +59,12 @@
         </svg>
         <span>Add machine</span>
       </button>
+      <button id="account-btn" class="icon-btn topbar-icon" type="button" title="Account" aria-label="Account settings" hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
       <button id="logout-btn" class="icon-btn topbar-icon" type="button" title="Sign out" aria-label="Sign out" hidden>
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -204,6 +210,48 @@
       <button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button id="confirm-delete-btn" type="button" class="btn btn-danger">Remove</button>
     </footer>
+  </dialog>
+
+  <!-- Account / change password -->
+  <dialog id="account-dialog" class="dialog">
+    <form id="password-form" novalidate>
+      <header class="dialog-head">
+        <div>
+          <h2>Account</h2>
+          <p class="dialog-sub">Signed in as <span id="account-user" class="mono">admin</span></p>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </header>
+
+      <h3 class="section-title">Change password</h3>
+
+      <div class="field">
+        <label for="pw-current">Current password</label>
+        <input id="pw-current" type="password" autocomplete="current-password" required>
+      </div>
+
+      <div class="field">
+        <label for="pw-new">New password</label>
+        <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
+        <p class="hint">At least 8 characters. Changing it signs out every other device.</p>
+      </div>
+
+      <div class="field">
+        <label for="pw-confirm">Confirm new password</label>
+        <input id="pw-confirm" type="password" autocomplete="new-password" required>
+      </div>
+
+      <p id="pw-error" class="form-error" role="alert" hidden></p>
+
+      <footer class="dialog-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button id="pw-save" type="submit" class="btn btn-primary">Update password</button>
+      </footer>
+    </form>
   </dialog>
 
   <!-- Network discovery -->

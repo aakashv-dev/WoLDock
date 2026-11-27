@@ -43,6 +43,15 @@ const els = {
   addBtn: document.getElementById('add-btn'),
   emptyAddBtn: document.getElementById('empty-add-btn'),
   logoutBtn: document.getElementById('logout-btn'),
+  accountBtn: document.getElementById('account-btn'),
+  accountDialog: document.getElementById('account-dialog'),
+  accountUser: document.getElementById('account-user'),
+  passwordForm: document.getElementById('password-form'),
+  pwCurrent: document.getElementById('pw-current'),
+  pwNew: document.getElementById('pw-new'),
+  pwConfirm: document.getElementById('pw-confirm'),
+  pwError: document.getElementById('pw-error'),
+  pwSave: document.getElementById('pw-save'),
   discoverBtn: document.getElementById('discover-btn'),
   discoverDialog: document.getElementById('discover-dialog'),
   discoverList: document.getElementById('discover-list'),
@@ -86,13 +95,13 @@ const cards = new Map(); // id -> element
    API plumbing
    ------------------------------------------------------------------ */
 
-async function api(path, options = {}) {
+async function api(path, { allowUnauthorized = false, ...options } = {}) {
   const response = await fetch(path, {
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     ...options,
   });
 
-  if (response.status === 401) {
+  if (response.status === 401 && !allowUnauthorized) {
     // Session expired or revoked; the login page knows where to come back to.
     if (!redirectingToLogin) {
       redirectingToLogin = true;
@@ -833,6 +842,8 @@ function bindEvents() {
   els.addBtn.addEventListener('click', openAddDialog);
   els.emptyAddBtn.addEventListener('click', openAddDialog);
   els.logoutBtn.addEventListener('click', signOut);
+  els.accountBtn.addEventListener('click', openAccountDialog);
+  els.passwordForm.addEventListener('submit', changePassword);
   els.discoverBtn.addEventListener('click', openDiscoverDialog);
   els.rescanBtn.addEventListener('click', scanNetwork);
   els.refreshBtn.addEventListener('click', () => refreshStatus(true));
@@ -846,7 +857,7 @@ function bindEvents() {
     render();
   });
 
-  for (const dialog of [els.dialog, els.confirm, els.discoverDialog]) {
+  for (const dialog of [els.dialog, els.confirm, els.discoverDialog, els.accountDialog]) {
     for (const button of dialog.querySelectorAll('[data-close]')) {
       button.addEventListener('click', () => closeDialog(dialog));
     }
@@ -891,9 +902,57 @@ function registerServiceWorker() {
 async function loadAuthStatus() {
   try {
     const status = await fetch('/api/auth/status').then((response) => response.json());
-    els.logoutBtn.hidden = !(status.mode === 'password' && status.authenticated);
+    const signedIn = status.mode === 'password' && status.authenticated;
+    els.logoutBtn.hidden = !signedIn;
+    els.accountBtn.hidden = !signedIn;
+    if (signedIn) els.accountUser.textContent = status.user || 'admin';
   } catch {
     /* the page will redirect to /login if the session is really gone */
+  }
+}
+
+function openAccountDialog() {
+  els.passwordForm.reset();
+  els.pwError.hidden = true;
+  els.pwError.textContent = '';
+  openDialog(els.accountDialog);
+  els.pwCurrent.focus();
+}
+
+function showPasswordError(message) {
+  els.pwError.textContent = message;
+  els.pwError.hidden = false;
+}
+
+async function changePassword(event) {
+  event.preventDefault();
+  els.pwError.hidden = true;
+
+  const current = els.pwCurrent.value;
+  const next = els.pwNew.value;
+
+  if (!current) return showPasswordError('Enter your current password.');
+  if (next.length < 8) return showPasswordError('New password must be at least 8 characters.');
+  if (next !== els.pwConfirm.value) return showPasswordError('New passwords do not match.');
+  if (next === current) return showPasswordError('Choose a password different from the current one.');
+
+  els.pwSave.disabled = true;
+  els.pwSave.textContent = 'Updating…';
+
+  try {
+    await api('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: current, newPassword: next }),
+      allowUnauthorized: true,
+    });
+    closeDialog(els.accountDialog);
+    els.passwordForm.reset();
+    toast('Password updated. Other devices were signed out.', 'success', 6000);
+  } catch (error) {
+    showPasswordError(error.message);
+  } finally {
+    els.pwSave.disabled = false;
+    els.pwSave.textContent = 'Update password';
   }
 }
 

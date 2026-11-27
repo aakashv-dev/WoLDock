@@ -37,6 +37,7 @@ network you control:
 | Dashboard and API | Session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when TLS), or an API token |
 | Credentials at rest | scrypt (N=32768, r=8, p=1, 64-byte key, 16-byte salt), never plaintext |
 | Sessions at rest | Session tokens are stored as SHA-256 hashes; only the cookie holds the raw value |
+| Session revocation | Each session carries a credential generation; changing the password rotates it and invalidates every session, in every process |
 | API tokens at rest | Stored as SHA-256 hashes, shown once at creation |
 | Brute force | Per-IP throttling after 5 failures, 30 s doubling to 15 min |
 | CSRF | `SameSite=Strict`, JSON-only writes, `Origin`/`Host` check |
@@ -63,8 +64,8 @@ network you control:
 - No 2FA. Use a proxy/identity provider if you need it.
 - No per-user accounts or roles; API tokens are all-or-nothing.
 - Sessions are absolute-expiry (`SESSION_DAYS`), not sliding.
-- Logout signs out the current browser; there is no "sign out everywhere" in the
-  UI. Changing the password invalidates all sessions.
+- Logout signs out the current browser. Changing the password rotates the session
+  generation and revokes every session on every device.
 - The setup code is printed to the server console on first run. Anyone with log
   access can complete setup — that is intentional, and it is why the code is
   single-use and changes on restart.

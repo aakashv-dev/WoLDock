@@ -616,6 +616,24 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  // POST /api/auth/password — change the admin password.
+  if (pathname === '/api/auth/password' && method === 'POST') {
+    if (!req.auth) return sendJson(res, 401, { error: 'Authentication required' });
+    const body = await readJsonBody(req);
+    try {
+      const session = await auth.changePassword({
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+        ip: auth.clientIp(req),
+      });
+      setSessionCookie(req, res, session);
+      return sendJson(res, 200, { ok: true });
+    } catch (error) {
+      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      throw error;
+    }
+  }
+
   // API tokens for scripts and cron jobs.
   if (pathname === '/api/tokens' && method === 'GET') {
     return sendJson(res, 200, { tokens: auth.listTokens() });
@@ -1001,7 +1019,7 @@ async function cliSetPassword() {
   }
 
   await cli.setCredentials(username, password);
-  console.log(`\n  Password set for "${username}". Existing sessions were signed out.`);
+  console.log(`\n  Password set for "${username}". All sessions were invalidated.`);
 }
 
 async function cliAddToken(name) {

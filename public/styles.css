@@ -715,6 +715,15 @@ a.icon-btn { text-decoration: none; }
   color: var(--text-faint);
 }
 
+.section-title {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
 .field input.mono { font-size: 0.84rem; letter-spacing: 0.01em; }
 .field input::placeholder { color: var(--text-faint); }
 

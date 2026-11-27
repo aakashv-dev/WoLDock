@@ -148,15 +148,21 @@ HOST=127.0.0.1 npm start
 
 ### Managing the password
 
+Change it from the dashboard — **Account** (gear icon) → **Change password** — which
+verifies your current password and signs out every other device. Or use the CLI:
+
 ```bash
 node server.js --set-password      # set or reset (hidden prompt)
 node server.js --list-tokens
 node server.js --add-token "cron"
 ```
 
-`--set-password` signs out every existing session. For containers and config
-management, `WOLDOCK_USER` + `WOLDOCK_PASSWORD` provision the account on first
-start; `WOLDOCK_SETUP_CODE` pins the setup code.
+Both paths bump a session *generation* stored in `auth.json`, so every existing
+session becomes invalid — including browsers that are already open. Your current
+tab receives a fresh session when changing it from the UI, so you stay signed in.
+
+For containers and config management, `WOLDOCK_USER` + `WOLDOCK_PASSWORD`
+provision the account on first start; `WOLDOCK_SETUP_CODE` pins the setup code.
 
 ### API tokens
 
@@ -433,6 +439,7 @@ Every endpoint except `/api/health` and `/api/auth/*` requires a session cookie 
 | `POST` | `/api/auth/login` | `{ username, password, remember }` |
 | `POST` | `/api/auth/setup` | `{ code, username, password }` |
 | `POST` | `/api/auth/logout` | Clear the session |
+| `POST` | `/api/auth/password` | `{ currentPassword, newPassword }`; revokes other sessions |
 | `GET` | `/api/machines` | List machines |
 | `POST` | `/api/machines` | Add `{ name, ip, mac, notes?, url?, favorite? }` |
 | `PATCH` | `/api/machines/:id` | Partial update |
