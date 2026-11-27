@@ -46,12 +46,15 @@ let machines = [];
 async function loadMachines() {
   try {
     const raw = await fs.readFile(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
+    // Some editors (and PowerShell) write a UTF-8 BOM; JSON.parse rejects it.
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
     if (Array.isArray(parsed.machines)) machines = parsed.machines;
   } catch (err) {
-    if (err.code !== 'ENOENT') {
-      console.warn('[data] could not read machines.json:', err.message);
-    }
+    if (err.code === 'ENOENT') return;
+    console.warn(
+      `[data] could not read machines.json: ${err.message}\n` +
+        '       Starting with an empty list. The file was left untouched so you can fix or recover it.',
+    );
   }
 }
 
@@ -536,7 +539,14 @@ const server = http.createServer(async (req, res) => {
 
 async function main() {
   await loadMachines();
-  if (!machines.length) await saveMachines();
+
+  // Only create the file when it does not exist yet — never overwrite a file we
+  // failed to parse, or a recoverable mistake becomes data loss.
+  try {
+    await fs.access(DATA_FILE);
+  } catch {
+    await saveMachines();
+  }
 
   server.listen(PORT, HOST, () => {
     const addresses = [];

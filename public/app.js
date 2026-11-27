@@ -139,16 +139,11 @@ function machineState(machine) {
 }
 
 function statusLabel(machine) {
-  const status = state.status[machine.id];
   const current = machineState(machine);
 
   if (current === 'waking') return 'Waking…';
   if (current === 'unknown') return 'Checking…';
-  if (current === 'online') {
-    if (status?.lessThan) return 'Online · <1 ms';
-    if (status?.ms == null) return 'Online';
-    return `Online · ${Math.round(status.ms)} ms`;
-  }
+  if (current === 'online') return 'Online';
   return 'Offline';
 }
 

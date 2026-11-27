@@ -46,8 +46,8 @@ answers "which boxes are awake, and can I wake the NAS?", this is for you.
   compatibility.
 - **MAC auto-detect** — one button reads the MAC address from your computer's ARP
   table, so you usually only type the IP.
-- **Live status** — ping every machine, show online/offline plus latency, refresh
-  every 12 seconds.
+- **Live status** — ping every machine and show online/offline, refreshed every
+  12 seconds.
 - **Waking state** — after a wake the card shows *Waking…* and polls faster until
   the machine answers, then tells you it is online.
 - **Wake all** — one button for the whole rack.
