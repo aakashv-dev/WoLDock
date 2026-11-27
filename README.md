@@ -121,6 +121,8 @@ address (e.g. `192.168.1.255`).
 
 Press **Wake** on the card. The card turns amber and shows *Waking…*, and the
 dashboard polls every 5 seconds for up to 90 seconds until the machine responds.
+The Wake button only appears while a machine is offline or unknown — once it is
+online there is nothing to wake, so the card shows just edit and remove.
 
 ### Keyboard shortcuts
 

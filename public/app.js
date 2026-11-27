@@ -21,6 +21,7 @@ const state = {
   machines: [],
   status: {},
   waking: new Map(), // id -> timestamp when we stop waiting
+  sending: new Set(), // ids with an in-flight wake request
   filter: '',
   lastChecked: null,
   reachedServer: true,
@@ -187,6 +188,31 @@ function updateCard(node, machine) {
   node.dataset.state = current;
   node.querySelector('.status-dot').dataset.state = current;
   node.querySelector('.status-text').textContent = statusLabel(machine);
+
+  // Waking is only an action when the machine is actually off.
+  const wakeButton = node.querySelector('.js-wake');
+  const wakeLabel = wakeButton.querySelector('span');
+
+  if (state.sending.has(machine.id)) {
+    wakeButton.hidden = false;
+    wakeButton.disabled = true;
+    wakeButton.classList.add('is-busy');
+    wakeLabel.textContent = 'Sending…';
+  } else if (current === 'online') {
+    wakeButton.hidden = true;
+    wakeButton.disabled = false;
+    wakeButton.classList.remove('is-busy');
+  } else if (current === 'waking') {
+    wakeButton.hidden = false;
+    wakeButton.disabled = true;
+    wakeButton.classList.add('is-busy');
+    wakeLabel.textContent = 'Waking…';
+  } else {
+    wakeButton.hidden = false;
+    wakeButton.disabled = false;
+    wakeButton.classList.remove('is-busy');
+    wakeLabel.textContent = 'Wake';
+  }
 }
 
 function render() {
@@ -356,15 +382,11 @@ function startWakeWatch() {
 
 async function wakeMachine(id) {
   const machine = state.machines.find((m) => m.id === id);
-  if (!machine) return;
+  if (!machine || state.sending.has(id)) return;
+  if (machineState(machine) === 'online') return;
 
-  const node = cards.get(id);
-  const button = node?.querySelector('.js-wake');
-  if (button) {
-    button.disabled = true;
-    button.classList.add('is-busy');
-    button.querySelector('span').textContent = 'Sending…';
-  }
+  state.sending.add(id);
+  render();
 
   try {
     const result = await api(API.wake(id), { method: 'POST' });
@@ -374,17 +396,13 @@ async function wakeMachine(id) {
       'success',
       5200,
     );
-    render();
     startWakeWatch();
     setTimeout(() => refreshStatus(true), 6000);
   } catch (error) {
     toast(`Could not wake ${machine.name}: ${error.message}`, 'error', 6000);
   } finally {
-    if (button) {
-      button.disabled = false;
-      button.classList.remove('is-busy');
-      button.querySelector('span').textContent = 'Wake';
-    }
+    state.sending.delete(id);
+    render();
   }
 }
 
