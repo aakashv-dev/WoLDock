@@ -197,6 +197,12 @@ function createCard(machine) {
   const node = els.template.content.firstElementChild.cloneNode(true);
   const id = machine.id;
   node.dataset.id = id;
+  node.classList.add('is-entering');
+  node.addEventListener(
+    'animationend',
+    () => node.classList.remove('is-entering'),
+    { once: true },
+  );
 
   node.querySelector('.js-ip').textContent = machine.ip;
   node.querySelector('.js-mac').textContent = machine.mac;
@@ -311,10 +317,19 @@ function render() {
     node.style.display = matchesFilter(machine) ? '' : 'none';
   }
 
-  // Keep DOM order in sync with the sorted order.
-  for (const machine of ordered) {
-    const node = cards.get(machine.id);
-    if (node && node !== els.grid.lastElementChild) els.grid.append(node);
+  // Keep DOM order in sync with the sorted order, but do nothing when it
+  // already matches: re-inserting nodes restarts CSS animations and flickers.
+  const currentOrder = [...els.grid.children].map((node) => node.dataset.id);
+  const desiredOrder = ordered.map((machine) => machine.id);
+  const orderMatches =
+    currentOrder.length === desiredOrder.length &&
+    desiredOrder.every((id, index) => currentOrder[index] === id);
+
+  if (!orderMatches) {
+    for (const machine of ordered) {
+      const node = cards.get(machine.id);
+      if (node) els.grid.append(node);
+    }
   }
 
   const total = ordered.length;

@@ -363,6 +363,11 @@ summary:focus-visible {
   box-shadow: var(--shadow-card);
   overflow: hidden;
   transition: border-color 0.18s, background-color 0.18s, transform 0.18s;
+}
+
+/* Only cards that are actually created animate in; re-renders and reordering
+   must not replay this. */
+.card.is-entering {
   animation: card-in 0.32s ease both;
 }
 
