@@ -11,9 +11,9 @@
 
 services:
   woldock:
-    image: ghcr.io/aakashv-dev/woldock:edge
-    # Always fetch the moving edge tag on redeploy, otherwise Portainer may keep
-    # running a cached image after the workflow publishes a new one.
+    image: ghcr.io/aakashv-dev/woldock:latest
+    # Always fetch the moving tag on redeploy, otherwise Portainer may keep
+    # running a cached image after a new release. Pin e.g. :1.0.0 for stability.
     pull_policy: always
     container_name: woldock
     restart: unless-stopped

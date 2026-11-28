@@ -64,6 +64,8 @@ network you control:
 - No 2FA. Use a proxy/identity provider if you need it.
 - No per-user accounts or roles; API tokens are all-or-nothing.
 - API tokens do not expire unless created with a lifetime.
+- Container images run the server as uid 1000 with an ambient `CAP_NET_RAW`; the
+  entrypoint starts as root briefly to grant it. `docker exec` defaults to root.
 - Login throttling lives in memory: a restart clears lockouts. It is a brake on
   online guessing, not a defence against someone who controls the process.
 - Sessions are absolute-expiry (`SESSION_DAYS`), not sliding.

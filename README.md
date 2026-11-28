@@ -7,6 +7,8 @@
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-4ade80?logo=nodedotjs&logoColor=black)](https://nodejs.org)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-4ade80)](#-features)
 [![Auth](https://img.shields.io/badge/auth-built--in-4ade80)](#-authentication)
+[![Release](https://img.shields.io/github/v/release/aakashv-dev/woldock?color=4ade80)](https://github.com/aakashv-dev/woldock/releases)
+[![GHCR](https://img.shields.io/badge/ghcr.io-woldock-4ade80?logo=docker&logoColor=white)](https://github.com/aakashv-dev/woldock/pkgs/container/woldock)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8fa39d)](#-quick-start)
 [![PRs](https://img.shields.io/badge/PRs-welcome-4ade80)](#-contributing)
@@ -104,10 +106,20 @@ start.cmd
 
 ### Docker
 
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR:
+
 ```bash
-docker compose up -d --build
+docker pull ghcr.io/aakashv-dev/woldock:latest
+
+docker run -d --name woldock \
+  --network host \
+  -v woldock-data:/app/data \
+  ghcr.io/aakashv-dev/woldock:latest
 docker logs -f woldock     # first-run setup code
 ```
+
+Tags: `latest` plus `1.0.0` / `1.0` / `1` for releases, `edge` for the tip of
+`main`, and immutable `sha-<commit>` builds.
 
 Prefer provisioning the password up front, especially in automation:
 
@@ -116,15 +128,18 @@ docker run -d --name woldock \
   --network host \
   -e WOLDOCK_USER=admin \
   -e WOLDOCK_PASSWORD='change-me-please' \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/public:/app/public:ro" \
-  woldock
+  -v woldock-data:/app/data \
+  ghcr.io/aakashv-dev/woldock:latest
 ```
 
 > **Host networking is required.** Wake-on-LAN is a broadcast, so the container
-> needs `network_mode: host` (already set in `docker-compose.yml`). That works on
-> Linux — Unraid, Proxmox, Raspberry Pi. Docker Desktop's VM cannot broadcast onto
-> your physical LAN, so on Windows and macOS run the app with `node server.js`.
+> needs `network_mode: host`. That works on Linux — Unraid, Proxmox, Raspberry Pi.
+> Docker Desktop's VM cannot broadcast onto your physical LAN, so on Windows and
+> macOS run the app with `node server.js`.
+
+**Portainer** — paste [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml)
+into a new stack. It already sets host networking, a named data volume,
+`pull_policy: always`, and log rotation.
 
 On Docker Desktop you can still try the UI, auth and discovery with the bridge
 override — just expect Wake to be a no-op:
@@ -133,12 +148,20 @@ override — just expect Wake to be a no-op:
 docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
 ```
 
-Or build the image directly:
+Building from a checkout instead:
 
 ```bash
+docker compose up -d --build
+# or
 docker build -t woldock .
 docker run -d --name woldock -p 4321:4321 -v woldock-data:/app/data woldock
 ```
+
+> The image runs the app as the unprivileged `node` user with an ambient
+> `CAP_NET_RAW`, so ICMP status checks and discovery work even on hosts that
+> ignore file capabilities (nosuid rootfs, user namespaces). The entrypoint
+> briefly starts as root to grant it; the server itself is not root. `docker exec`
+> defaults to root.
 
 ### Run it on boot
 
@@ -376,6 +399,8 @@ There is no outbound internet call anywhere in the code.
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | Allowed proxy peers for `proxy` mode |
 | `PROXY_AUTH_HEADER` | `x-auth-request-user` | Identity header for proxy mode |
 | `WOL_PORTS` | `9,7` | UDP ports for magic packets |
+| `DISCOVERY_CIDR` | — | Force the subnet discovery scans, e.g. `192.168.1.0/24` |
+| `DISCOVERY_INTERFACE` | — | Force the interface discovery uses, e.g. `eth0` |
 | `LOG_REQUESTS` | off | Log every HTTP request |
 
 ```bash
@@ -536,19 +561,25 @@ woldock/
 ├── deploy/
 │   ├── nginx.conf          Ready-to-edit reverse proxy
 │   ├── Caddyfile           Minimal alternative
+│   ├── portainer-stack.yml Ready-to-paste Portainer stack
 │   └── woldock.service     Hardened systemd unit
 ├── tools/wol-listen.js     Diagnostic magic packet listener
-├── .github/workflows/ci.yml
+├── .github/workflows/
+│   ├── ci.yml              Syntax, auth and container smoke tests
+│   ├── docker-publish.yml  Multi-arch GHCR release images
+│   └── release.yml         Creates the GitHub release from a tag
 ├── Dockerfile
+├── docker-entrypoint.sh    Drops to node with ambient CAP_NET_RAW
 ├── .dockerignore
 ├── docker-compose.yml
 ├── docker-compose.local.yml  Bridge override for Docker Desktop
 ├── start.cmd
 ├── SECURITY.md
+├── CHANGELOG.md
 └── README.md
 ```
 
-Roughly 4,300 lines including styles, docs and the login screen.
+Roughly 4,700 lines of code, styles and markup.
 
 ## 🛠️ Development
 
@@ -579,10 +610,8 @@ session survives.
 - [ ] Activity log and uptime history (SQLite for events only)
 - [ ] Prometheus `/metrics` and MQTT/Home Assistant bridge
 - [ ] TOTP two-factor authentication
-- [ ] Docker images on GHCR, multi-arch
 
-Ideas and votes are welcome in
-[Discussions](https://github.com/aakashv-dev/woldock/discussions).
+Ideas are welcome in [Issues](https://github.com/aakashv-dev/woldock/issues).
 
 ## 🔒 Security
 
