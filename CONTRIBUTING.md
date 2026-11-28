@@ -29,7 +29,7 @@ troubleshooting table in the README covers the common ones.
 ## Development setup
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/woldock.git
+git clone https://github.com/aakashv-dev/woldock.git
 cd woldock
 node server.js
 ```

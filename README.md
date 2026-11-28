@@ -71,7 +71,7 @@ outside?", this is for you.
 list.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/woldock.git
+git clone https://github.com/aakashv-dev/woldock.git
 cd woldock
 npm start
 ```
@@ -566,7 +566,7 @@ session survives.
 - [ ] Docker images on GHCR, multi-arch
 
 Ideas and votes are welcome in
-[Discussions](https://github.com/YOUR_USERNAME/woldock/discussions).
+[Discussions](https://github.com/aakashv-dev/woldock/discussions).
 
 ## 🔒 Security
 

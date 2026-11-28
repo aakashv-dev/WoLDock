@@ -1,6 +1,6 @@
 [Unit]
 Description=WoLDock - Wake-on-LAN dashboard
-Documentation=https://github.com/YOUR_USERNAME/woldock
+Documentation=https://github.com/aakashv-dev/woldock
 After=network-online.target
 Wants=network-online.target
 

@@ -13,13 +13,13 @@
   ],
   "license": "MIT",
   "author": "Aakash",
-  "homepage": "https://github.com/YOUR_USERNAME/woldock#readme",
+  "homepage": "https://github.com/aakashv-dev/woldock#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YOUR_USERNAME/woldock.git"
+    "url": "git+https://github.com/aakashv-dev/woldock.git"
   },
   "bugs": {
-    "url": "https://github.com/YOUR_USERNAME/woldock/issues"
+    "url": "https://github.com/aakashv-dev/woldock/issues"
   },
   "main": "server.js",
   "scripts": {
