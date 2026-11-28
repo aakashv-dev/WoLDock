@@ -1,19 +1,17 @@
 # Portainer stack for WoLDock on a Linux host.
 #
 # Stacks → Add stack → Web editor, paste this file, then Deploy.
-# The image is published by the "Publish container" workflow; until the first
-# run (or a v* tag) exists, build it once on the host:
+# Images are published to Docker Hub (mirror of the GHCR build):
+#   aakashvdev/woldock
+# and to GHCR as ghcr.io/aakashv-dev/woldock.
 #
-#   git clone https://github.com/aakashv-dev/woldock.git
-#   cd woldock && docker build -t woldock:local .
-#
-# and change `image:` to woldock:local below.
+# Want a fixed release instead of a moving tag? Use e.g. :1.0.1 below.
 
 services:
   woldock:
-    image: ghcr.io/aakashv-dev/woldock:latest
+    image: aakashvdev/woldock:latest
     # Always fetch the moving tag on redeploy, otherwise Portainer may keep
-    # running a cached image after a new release. Pin e.g. :1.0.0 for stability.
+    # running a cached image after a new release. Pin a version for stability.
     pull_policy: always
     container_name: woldock
     restart: unless-stopped
