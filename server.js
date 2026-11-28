@@ -303,14 +303,25 @@ async function collectStatus(force = false) {
 /* ARP lookup                                                          */
 /* ------------------------------------------------------------------ */
 
-const MAC_IN_ARP = /(\d{1,3}(?:\.\d{1,3}){3})\s+.*?([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})/i;
+// Windows arp -a:        192.168.1.1   aa-bb-cc-dd-ee-ff   dynamic
+// Linux/macOS arp -an:   ? (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether] on eth0
+// /proc/net/arp:         192.168.1.1   0x1  0x2  aa:bb:cc:dd:ee:ff  *  eth0
+const MAC_IN_ARP = /(\d{1,3}(?:\.\d{1,3}){3})\)?\s+.*?([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})/i;
 
-function readArpTable() {
+async function readArpTable() {
+  // The kernel table is the most reliable source on Linux and needs no binary.
+  if (process.platform === 'linux') {
+    try {
+      const table = await fs.readFile('/proc/net/arp', 'utf8');
+      if (table.trim()) return table;
+    } catch {
+      /* fall through to arp */
+    }
+  }
+
   return new Promise((resolve) => {
-    let command = 'arp';
-    let args = ['-a'];
-    if (!IS_WINDOWS) args = ['-an'];
-    execFile(command, args, { timeout: 4000, windowsHide: true }, (err, stdout) => {
+    const args = IS_WINDOWS ? ['-a'] : ['-an'];
+    execFile('arp', args, { timeout: 4000, windowsHide: true }, (err, stdout) => {
       resolve(err && !stdout ? '' : String(stdout || ''));
     });
   });
@@ -322,7 +333,7 @@ function findMacInArp(table, ip) {
     if (!match) continue;
     if (match[1] === ip) {
       const mac = normalizeMac(match[2]);
-      if (mac && mac !== 'FF:FF:FF:FF:FF:FF') return mac;
+      if (mac && mac !== 'FF:FF:FF:FF:FF:FF' && mac !== '00:00:00:00:00:00') return mac;
     }
   }
   return null;
@@ -345,7 +356,8 @@ function parseArpTable(table) {
     const match = MAC_IN_ARP.exec(line);
     if (!match) continue;
     const mac = normalizeMac(match[2]);
-    if (!mac || mac === 'FF:FF:FF:FF:FF:FF') continue;
+    // /proc/net/arp lists failed neighbour lookups with an all-zero MAC.
+    if (!mac || mac === 'FF:FF:FF:FF:FF:FF' || mac === '00:00:00:00:00:00') continue;
     if (!entries.has(match[1])) entries.set(match[1], mac);
   }
   return entries;
