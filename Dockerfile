@@ -12,21 +12,26 @@ LABEL org.opencontainers.image.title="WoLDock" \
 WORKDIR /app
 ENV NODE_ENV=production
 
+# iputils provides ping; util-linux provides setpriv, which runs the app as the
+# unprivileged user with an ambient CAP_NET_RAW so ICMP works on any host.
+RUN apk add --no-cache iputils util-linux
+
 COPY package.json server.js LICENSE ./
 COPY lib ./lib
 COPY public ./public
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# ping needs CAP_NET_RAW, and the app runs as a non-root user, so grant the
-# capability on the binary itself. Status checks and discovery both use ICMP.
-RUN apk add --no-cache iputils libcap \
- && setcap cap_net_raw+ep /bin/ping \
+# The data directory must be writable by the unprivileged user.
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
  && mkdir -p /app/data \
  && chown -R node:node /app
-USER node
+
+# The entrypoint starts as root, drops to "node" and execs the server. The
+# running application is NOT root; `docker exec` defaults to root though.
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["node", "server.js"]
 
 EXPOSE 4321
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4321) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-
-CMD ["node", "server.js"]

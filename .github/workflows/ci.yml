@@ -124,10 +124,23 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
 
-          # The image must let the unprivileged user send ICMP (status + discovery).
+          # The app process must run as node yet still send ICMP (status and
+          # discovery). The entrypoint grants an ambient CAP_NET_RAW.
+          test "$(docker exec woldock-ci sh -c 'grep "^Uid:" /proc/1/status' | awk '{print $2}')" = "1000"
+          docker exec woldock-ci sh -c 'grep "^CapAmb:" /proc/1/status' | grep -q '2000'
+
           GW=$(docker exec woldock-ci sh -c "ip route | awk '/default/ {print \$3; exit}'")
           echo "gateway: $GW"
-          docker exec -u node woldock-ci ping -c1 -W2 "$GW"
+
+          curl -s -c cookies.txt -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"ci-password-123"}' \
+            http://127.0.0.1:4321/api/auth/login > /dev/null
+
+          curl -s -b cookies.txt -H 'Content-Type: application/json' \
+            -d "{\"name\":\"gateway\",\"ip\":\"$GW\",\"mac\":\"02:00:00:00:00:01\"}" \
+            http://127.0.0.1:4321/api/machines > /dev/null
+
+          curl -s -b cookies.txt "http://127.0.0.1:4321/api/status?force=1" | grep -q '"online":true'
 
           docker logs woldock-ci
           docker rm -f woldock-ci
