@@ -616,6 +616,12 @@ a.icon-btn { text-decoration: none; }
   letter-spacing: -0.01em;
 }
 
+.footer-version {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .dot-sep { opacity: 0.5; }
 
 /* ------------------------------------------------------------------
@@ -784,6 +790,16 @@ a.icon-btn { text-decoration: none; }
   background: var(--offline-soft);
   border: 1px solid rgba(248, 113, 113, 0.3);
   color: #fca5a5;
+  font-size: 0.8rem;
+}
+
+.form-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: var(--accent);
   font-size: 0.8rem;
 }
 

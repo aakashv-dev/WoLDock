@@ -358,13 +358,57 @@ function parseArpTable(table) {
 const DISCOVER_CONCURRENCY = 48;
 const DISCOVER_PING_TIMEOUT_MS = 450;
 
-function localIPv4() {
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const nic of list || []) {
-      if (nic.family === 'IPv4' && !nic.internal) return nic;
+/** Default-route interface name on Linux, so Docker/Tailscale links don't win. */
+async function readDefaultRouteInterface() {
+  if (process.platform !== 'linux') return null;
+  try {
+    const table = await fs.readFile('/proc/net/route', 'utf8');
+    for (const line of table.split('\n').slice(1)) {
+      const columns = line.trim().split(/\s+/);
+      if (columns.length >= 2 && columns[1] === '00000000') return columns[0];
     }
+  } catch {
+    /* not Linux, or unreadable */
   }
   return null;
+}
+
+async function primaryIPv4() {
+  const interfaces = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const nic of list || []) {
+      if (nic.family !== 'IPv4' || nic.internal) continue;
+      interfaces.push({ name, address: nic.address, netmask: nic.netmask });
+    }
+  }
+  if (!interfaces.length) return null;
+
+  const requested = process.env.DISCOVERY_INTERFACE;
+  if (requested) {
+    const match = interfaces.find((nic) => nic.name === requested);
+    if (match) return match;
+  }
+
+  const routeInterface = await readDefaultRouteInterface();
+  if (routeInterface) {
+    const match = interfaces.find((nic) => nic.name === routeInterface);
+    if (match) return match;
+  }
+
+  // Last resort: avoid obvious virtual links before falling back to the first.
+  const virtual = /^(docker|br-|veth|virbr|tailscale|zt|wg|tun|tap|lo)/i;
+  return interfaces.find((nic) => !virtual.test(nic.name)) || interfaces[0];
+}
+
+function parseCidr(value) {
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(value || '').trim());
+  if (!match || !IPV4_RE.test(match[1])) return null;
+
+  const prefix = Number(match[2]);
+  if (prefix < 22 || prefix > 30) return null;
+
+  const mask = (0xffffffff << (32 - prefix)) >>> 0;
+  return { network: ipToInt(match[1]) & mask, prefix, size: 2 ** (32 - prefix) };
 }
 
 function reverseName(ip) {
@@ -377,16 +421,36 @@ function reverseName(ip) {
 }
 
 async function scanSubnet() {
-  const nic = localIPv4();
-  if (!nic) throw Object.assign(new Error('No IPv4 network interface found'), { status: 400 });
+  let network;
+  let prefix;
+  let ownAddress = null;
 
-  // Always scan the /24 around this host: predictable, fast, and never a huge
-  // sweep on a /16 network.
-  const network = ipToInt(nic.address) & 0xffffff00;
+  const overrideValue = process.env.DISCOVERY_CIDR;
+  if (overrideValue) {
+    const parsed = parseCidr(overrideValue);
+    if (!parsed) {
+      throw Object.assign(
+        new Error('DISCOVERY_CIDR must be a /22–/30 CIDR, e.g. 192.168.1.0/24'),
+        { status: 500 },
+      );
+    }
+    network = parsed.network;
+    prefix = parsed.prefix;
+  } else {
+    const nic = await primaryIPv4();
+    if (!nic) throw Object.assign(new Error('No IPv4 network interface found'), { status: 400 });
+
+    // Scan the /24 around the chosen interface: predictable and fast.
+    network = ipToInt(nic.address) & 0xffffff00;
+    prefix = 24;
+    ownAddress = nic.address;
+  }
+
+  const hostCount = 2 ** (32 - prefix) - 2;
   const ips = [];
-  for (let host = 1; host <= 254; host += 1) {
+  for (let host = 1; host <= hostCount; host += 1) {
     const ip = intToIp((network + host) >>> 0);
-    if (ip !== nic.address) ips.push(ip);
+    if (ip !== ownAddress) ips.push(ip);
   }
 
   const results = await mapLimit(ips, DISCOVER_CONCURRENCY, (ip) =>
@@ -408,7 +472,7 @@ async function scanSubnet() {
 
   const existing = new Set(machines.map((machine) => machine.ip));
   return {
-    subnet: `${intToIp(network)}/24`,
+    subnet: `${intToIp(network)}/${prefix}`,
     scanned: ips.length,
     hosts: found
       .map((host) => ({ ...host, added: existing.has(host.ip) }))
@@ -694,6 +758,7 @@ async function handleApi(req, res, url) {
 
   // GET /api/network
   if (pathname === '/api/network' && method === 'GET') {
+    const primary = await primaryIPv4();
     const interfaces = [];
     for (const [name, list] of Object.entries(os.networkInterfaces())) {
       for (const nic of list || []) {
@@ -703,6 +768,7 @@ async function handleApi(req, res, url) {
           address: nic.address,
           netmask: nic.netmask,
           broadcast: intToIp(((ipToInt(nic.address) & ipToInt(nic.netmask)) | (~ipToInt(nic.netmask) >>> 0)) >>> 0),
+          primary: Boolean(primary && primary.name === name && primary.address === nic.address),
         });
       }
     }
@@ -1086,6 +1152,8 @@ function printHelp() {
     TRUSTED_PROXIES=127.0.0.1,::1
     PROXY_AUTH_HEADER=x-auth-request-user
     WOL_PORTS=9,7            Wake-on-LAN UDP ports
+    DISCOVERY_CIDR=192.168.1.0/24   override the subnet that discovery scans
+    DISCOVERY_INTERFACE=eth0        pick the interface discovery uses
     LOG_REQUESTS=1           log every request
 `);
 }

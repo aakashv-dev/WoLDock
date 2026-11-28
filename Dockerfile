@@ -16,8 +16,12 @@ COPY package.json server.js LICENSE ./
 COPY lib ./lib
 COPY public ./public
 
-# The data directory must be writable by the unprivileged user.
-RUN mkdir -p /app/data && chown -R node:node /app
+# ping needs CAP_NET_RAW, and the app runs as a non-root user, so grant the
+# capability on the binary itself. Status checks and discovery both use ICMP.
+RUN apk add --no-cache iputils libcap \
+ && setcap cap_net_raw+ep /bin/ping \
+ && mkdir -p /app/data \
+ && chown -R node:node /app
 USER node
 
 EXPOSE 4321

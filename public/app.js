@@ -14,7 +14,7 @@ const API = {
   wakeAll: '/api/wake-all',
 };
 
-const WAKE_WINDOW_MS = 90000;
+const WAKE_WINDOW_MS = 180000;
 const POLL_INTERVAL_MS = 12000;
 const WAKE_POLL_INTERVAL_MS = 5000;
 
@@ -38,6 +38,7 @@ const els = {
   statTotal: document.getElementById('stat-total'),
   lastChecked: document.getElementById('last-checked'),
   footerStatus: document.getElementById('footer-status'),
+  appVersion: document.getElementById('app-version'),
   filterCount: document.getElementById('filter-count'),
   search: document.getElementById('search-input'),
   addBtn: document.getElementById('add-btn'),
@@ -64,6 +65,7 @@ const els = {
   dialogTitle: document.getElementById('dialog-title'),
   dialogSub: document.getElementById('dialog-sub'),
   formError: document.getElementById('form-error'),
+  formNotice: document.getElementById('form-notice'),
   saveBtn: document.getElementById('save-btn'),
   detectBtn: document.getElementById('detect-btn'),
   confirm: document.getElementById('confirm-dialog'),
@@ -428,7 +430,8 @@ async function refreshStatus(force = true) {
 async function loadNetworkInfo() {
   try {
     const network = await api(API.network);
-    const iface = network.interfaces?.[0];
+    const interfaces = network.interfaces || [];
+    const iface = interfaces.find((entry) => entry.primary) || interfaces[0];
     if (iface) {
       els.broadcastHint.textContent =
         `Your subnet broadcast is ${iface.broadcast}. Default is the global broadcast 255.255.255.255.`;
@@ -564,6 +567,7 @@ function resetForm() {
   els.form.reset();
   els.formError.hidden = true;
   els.formError.textContent = '';
+  hideFormNotice();
   for (const input of Object.values(fields)) input.removeAttribute('aria-invalid');
 }
 
@@ -614,9 +618,20 @@ function showFormError(message) {
   els.formError.hidden = false;
 }
 
+function showFormNotice(message) {
+  els.formNotice.textContent = message;
+  els.formNotice.hidden = false;
+}
+
+function hideFormNotice() {
+  els.formNotice.textContent = '';
+  els.formNotice.hidden = true;
+}
+
 async function submitForm(event) {
   event.preventDefault();
   els.formError.hidden = true;
+  hideFormNotice();
 
   const payload = {
     name: fields.name.value.trim(),
@@ -665,6 +680,8 @@ async function submitForm(event) {
 
 async function detectMacAddress() {
   const ip = fields.ip.value.trim();
+  hideFormNotice();
+
   if (!ip) {
     showFormError('Enter the IP address first, then press Detect.');
     fields.ip.focus();
@@ -674,15 +691,17 @@ async function detectMacAddress() {
   els.detectBtn.disabled = true;
   const previousLabel = els.detectBtn.textContent;
   els.detectBtn.textContent = 'Detecting…';
+  els.formError.hidden = true;
 
   try {
     const { mac } = await api(API.detect(ip));
     fields.mac.value = mac;
     fields.mac.removeAttribute('aria-invalid');
     els.formError.hidden = true;
-    toast(`Found ${mac}`, 'success');
+    showFormNotice(`MAC detected: ${mac}`);
   } catch (error) {
-    toast(error.message, 'warn', 7000);
+    // Inline, not a toast: dialogs live in the top layer and would cover it.
+    showFormError(error.message);
   } finally {
     els.detectBtn.disabled = false;
     els.detectBtn.textContent = previousLabel;
@@ -899,6 +918,15 @@ function registerServiceWorker() {
   });
 }
 
+async function loadVersion() {
+  try {
+    const health = await fetch('/api/health').then((response) => response.json());
+    if (health.version) els.appVersion.textContent = `v${health.version}`;
+  } catch {
+    /* non-fatal */
+  }
+}
+
 async function loadAuthStatus() {
   try {
     const status = await fetch('/api/auth/status').then((response) => response.json());
@@ -970,6 +998,7 @@ async function init() {
   bindEvents();
   render();
   registerServiceWorker();
+  await loadVersion();
   await loadAuthStatus();
   await loadNetworkInfo();
   await loadMachines();

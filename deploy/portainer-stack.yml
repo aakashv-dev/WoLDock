@@ -32,6 +32,10 @@ services:
       # Enable only when a reverse proxy you control terminates TLS in front.
       # TRUST_PROXY: "1"
 
+      # Multi-homed host? Force the subnet/interface discovery should use.
+      # DISCOVERY_CIDR: 192.168.1.0/24
+      # DISCOVERY_INTERFACE: eth0
+
     volumes:
       # Named volume: Docker initialises it owned by the unprivileged node user.
       - woldock-data:/app/data

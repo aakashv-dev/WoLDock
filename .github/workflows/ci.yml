@@ -124,5 +124,10 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
 
+          # The image must let the unprivileged user send ICMP (status + discovery).
+          GW=$(docker exec woldock-ci sh -c "ip route | awk '/default/ {print \$3; exit}'")
+          echo "gateway: $GW"
+          docker exec -u node woldock-ci ping -c1 -W2 "$GW"
+
           docker logs woldock-ci
           docker rm -f woldock-ci

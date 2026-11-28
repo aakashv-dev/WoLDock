@@ -257,6 +257,8 @@ input:focus-visible {
   color: var(--text-faint);
 }
 
+.foot-version { color: var(--text-faint); }
+
 @media (max-width: 420px) {
   .card { padding: 20px 18px; }
 }

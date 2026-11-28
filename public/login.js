@@ -77,6 +77,14 @@ function showSetup() {
 }
 
 async function init() {
+  fetch('/api/health')
+    .then((response) => response.json())
+    .then((health) => {
+      const version = document.getElementById('login-version');
+      if (version && health.version) version.textContent = `v${health.version}`;
+    })
+    .catch(() => {});
+
   try {
     const response = await fetch('/api/auth/status', { headers: { Accept: 'application/json' } });
     const status = await response.json();
