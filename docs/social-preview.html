@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WoLDock social preview</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 1280px;
+      height: 640px;
+      overflow: hidden;
+    }
+
+    body {
+      position: relative;
+      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #070b0a;
+      color: #e7efec;
+    }
+
+    .bg {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(720px 420px at 10% -10%, rgba(34, 197, 94, 0.24), transparent 65%),
+        radial-gradient(620px 380px at 100% 0%, rgba(45, 212, 191, 0.12), transparent 65%),
+        radial-gradient(700px 500px at 55% 120%, rgba(74, 222, 128, 0.10), transparent 70%);
+    }
+
+    .grid {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(148, 179, 168, 0.14) 1px, transparent 1px);
+      background-size: 28px 28px;
+      -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 10%, transparent 78%);
+      mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 10%, transparent 78%);
+    }
+
+    .content {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 44px;
+      height: 100%;
+      padding: 56px 64px;
+    }
+
+    .left {
+      flex: none;
+      width: 480px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .brand img {
+      width: 88px;
+      height: 88px;
+      border-radius: 22px;
+      box-shadow: 0 0 70px rgba(74, 222, 128, 0.28);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 64px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+
+    .tagline {
+      margin: 30px 0 0;
+      font-size: 27px;
+      font-weight: 450;
+      line-height: 1.35;
+      color: #a9bab4;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 30px;
+    }
+
+    .chip {
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 179, 168, 0.25);
+      background: rgba(255, 255, 255, 0.03);
+      color: #cfe0da;
+      font-size: 15px;
+      white-space: nowrap;
+    }
+
+    .chip.accent {
+      color: #4ade80;
+      border-color: rgba(74, 222, 128, 0.35);
+      background: rgba(74, 222, 128, 0.08);
+    }
+
+    .url {
+      margin-top: 36px;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 15px;
+      color: #6f8a80;
+    }
+
+    .url strong {
+      color: #4ade80;
+      font-weight: 500;
+    }
+
+    .right {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .glow {
+      position: absolute;
+      inset: -50px -30px;
+      background: radial-gradient(58% 58% at 50% 50%, rgba(74, 222, 128, 0.20), transparent 70%);
+      filter: blur(34px);
+    }
+
+    .window {
+      position: relative;
+      border-radius: 16px;
+      border: 1px solid rgba(74, 222, 128, 0.28);
+      background: #0b1210;
+      overflow: hidden;
+      transform: rotate(-1.2deg);
+      box-shadow:
+        0 40px 90px -30px rgba(0, 0, 0, 0.95),
+        0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+    }
+
+    .window img {
+      display: block;
+      width: 100%;
+      height: 452px;
+      object-fit: cover;
+      object-position: top center;
+    }
+  </style>
+</head>
+<body>
+  <div class="bg"></div>
+  <div class="grid"></div>
+
+  <div class="content">
+    <div class="left">
+      <div class="brand">
+        <img src="../public/icons/icon-192.png" alt="">
+        <h1>WoLDock</h1>
+      </div>
+
+      <p class="tagline">Wake your homelab<br>from anywhere.</p>
+
+      <div class="chips">
+        <span class="chip accent">Wake-on-LAN</span>
+        <span class="chip">Built-in auth</span>
+        <span class="chip">PWA</span>
+        <span class="chip">Zero deps</span>
+      </div>
+
+      <div class="url">github.com/<strong>aakashv-dev/woldock</strong></div>
+    </div>
+
+    <div class="right">
+      <div class="glow"></div>
+      <div class="window">
+        <img src="dashboard.jpeg" alt="">
+      </div>
+    </div>
+  </div>
+</body>
+</html>
