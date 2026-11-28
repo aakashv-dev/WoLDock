@@ -1,0 +1,54 @@
+# Portainer stack for WoLDock on a Linux host.
+#
+# Stacks → Add stack → Web editor, paste this file, then Deploy.
+# The image is published by the "Publish container" workflow; until the first
+# run (or a v* tag) exists, build it once on the host:
+#
+#   git clone https://github.com/aakashv-dev/woldock.git
+#   cd woldock && docker build -t woldock:local .
+#
+# and change `image:` to woldock:local below.
+
+services:
+  woldock:
+    image: ghcr.io/aakashv-dev/woldock:edge
+    container_name: woldock
+    restart: unless-stopped
+
+    # Wake-on-LAN is a UDP broadcast: the container must share the host network
+    # stack. Do not switch this to bridge or Wake will silently do nothing.
+    network_mode: host
+
+    environment:
+      PORT: "4321"
+      HOST: 0.0.0.0
+      AUTH_MODE: password
+
+      # Provision the admin account on first boot, then remove these two lines
+      # so the password is not kept in the stack configuration.
+      # WOLDOCK_USER: admin
+      # WOLDOCK_PASSWORD: change-me-please
+
+      # Enable only when a reverse proxy you control terminates TLS in front.
+      # TRUST_PROXY: "1"
+
+    volumes:
+      # Named volume: Docker initialises it owned by the unprivileged node user.
+      - woldock-data:/app/data
+
+      # Prefer a bind mount? Create it with the right owner first, then swap:
+      #   sudo mkdir -p /opt/woldock/data
+      #   sudo chown 1000:1000 /opt/woldock/data
+      # - /opt/woldock/data:/app/data
+
+    security_opt:
+      - no-new-privileges:true
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  woldock-data:
