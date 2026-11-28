@@ -1,0 +1,50 @@
+name: Docker Hub overview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/dockerhub-overview.md
+      - .github/workflows/dockerhub-overview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Docker Hub credentials
+        id: creds
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub secrets are not set; skipping."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update repository overview
+        if: steps.creds.outputs.skip == 'false'
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          jq -n \
+            --arg description "Wake-on-LAN dashboard for your homelab: see what is online and wake it from anywhere." \
+            --rawfile full_description docs/dockerhub-overview.md \
+            '{description: $description, full_description: $full_description}' \
+            > /tmp/dockerhub.json
+
+          curl --fail-with-body -sS -X PATCH \
+            -H "Authorization: Bearer $DOCKERHUB_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/dockerhub.json \
+            "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/woldock/"

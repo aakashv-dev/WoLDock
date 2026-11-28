@@ -578,6 +578,7 @@ woldock/
 │   ├── manifest.webmanifest
 │   ├── sw.js               Network-first service worker
 │   └── icons/              Generated app icons
+├── docs/                   Screenshots and the Docker Hub overview
 ├── data/                   machines, auth, sessions, tokens (git-ignored)
 ├── deploy/
 │   ├── nginx.conf          Ready-to-edit reverse proxy
@@ -587,7 +588,8 @@ woldock/
 ├── tools/wol-listen.js     Diagnostic magic packet listener
 ├── .github/workflows/
 │   ├── ci.yml              Syntax, auth and container smoke tests
-│   ├── docker-publish.yml  Multi-arch GHCR release images
+│   ├── docker-publish.yml  Multi-arch GHCR + Docker Hub release images
+│   ├── dockerhub-overview.yml  Syncs the Docker Hub description
 │   └── release.yml         Creates the GitHub release from a tag
 ├── Dockerfile
 ├── docker-entrypoint.sh    Drops to node with ambient CAP_NET_RAW
