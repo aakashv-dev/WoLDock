@@ -126,6 +126,20 @@ docker run -d --name woldock \
 > Linux — Unraid, Proxmox, Raspberry Pi. Docker Desktop's VM cannot broadcast onto
 > your physical LAN, so on Windows and macOS run the app with `node server.js`.
 
+On Docker Desktop you can still try the UI, auth and discovery with the bridge
+override — just expect Wake to be a no-op:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+
+Or build the image directly:
+
+```bash
+docker build -t woldock .
+docker run -d --name woldock -p 4321:4321 -v woldock-data:/app/data woldock
+```
+
 ### Run it on boot
 
 **Linux (systemd)** — a hardened unit is in
@@ -526,7 +540,9 @@ woldock/
 ├── tools/wol-listen.js     Diagnostic magic packet listener
 ├── .github/workflows/ci.yml
 ├── Dockerfile
+├── .dockerignore
 ├── docker-compose.yml
+├── docker-compose.local.yml  Bridge override for Docker Desktop
 ├── start.cmd
 ├── SECURITY.md
 └── README.md

@@ -1,0 +1,13 @@
+# Docker Desktop override (Windows and macOS).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+#
+# The UI, auth, discovery and status all work, but Wake-on-LAN broadcasts stay
+# inside the Docker network and do NOT reach your physical LAN. Run the app with
+# `node server.js` on these platforms if you need WOL to work.
+
+services:
+  woldock:
+    network_mode: bridge
+    ports:
+      - "4321:4321"

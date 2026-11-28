@@ -97,3 +97,32 @@ jobs:
         run: |
           echo "--- auth server log ---"; cat server.log || true
           echo "--- no-auth server log ---"; cat server-none.log || true
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t woldock:ci .
+
+      - name: Run container and check auth
+        run: |
+          docker run -d --name woldock-ci -p 4321:4321 \
+            -e WOLDOCK_USER=admin \
+            -e WOLDOCK_PASSWORD=ci-password-123 \
+            woldock:ci
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4321/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/health)" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
+
+          docker logs woldock-ci
+          docker rm -f woldock-ci

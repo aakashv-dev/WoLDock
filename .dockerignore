@@ -1,0 +1,11 @@
+.git
+.github
+data
+docs
+deploy
+tools
+node_modules
+npm-debug.log*
+*.md
+.env
+.env.*
