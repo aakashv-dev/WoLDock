@@ -603,16 +603,6 @@ Manual pass before a PR: set a password, sign out, sign in, add/edit/delete a
 machine, discover, wake, toggle a favorite, search, restart and confirm the
 session survives.
 
-## 🗺️ Roadmap
-
-- [ ] Power off / restart over SSH, per machine, opt-in
-- [ ] Wake and shutdown schedules, plus start sequences
-- [ ] Activity log and uptime history (SQLite for events only)
-- [ ] Prometheus `/metrics` and MQTT/Home Assistant bridge
-- [ ] TOTP two-factor authentication
-
-Ideas are welcome in [Issues](https://github.com/aakashv-dev/woldock/issues).
-
 ## 🔒 Security
 
 The full model is in [SECURITY.md](SECURITY.md). The short version:
@@ -639,7 +629,7 @@ requests especially. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 📄 License
 
-[MIT](LICENSE) © 2026 Aakash
+[MIT](LICENSE) © 2026 Aakash Varma
 
 Use it, fork it, ship it — just keep the copyright notice.
 
