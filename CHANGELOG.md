@@ -16,8 +16,9 @@ All notable changes to WoLDock are documented here. The format follows
 
 ### Added
 
-- Docker Hub mirror workflow for the multi-arch images (enabled when
-  `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets are set).
+- Multi-arch images are mirrored to Docker Hub as
+  [`aakashvdev/woldock`](https://hub.docker.com/r/aakashvdev/woldock), in
+  addition to GHCR.
 
 ## [1.0.0] - 2026-11-28
 

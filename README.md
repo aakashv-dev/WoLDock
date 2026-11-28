@@ -11,6 +11,7 @@
 [![Auth](https://img.shields.io/badge/auth-built--in-4ade80)](#-authentication)
 [![Release](https://img.shields.io/github/v/release/aakashv-dev/woldock?color=4ade80)](https://github.com/aakashv-dev/woldock/releases)
 [![GHCR](https://img.shields.io/badge/ghcr.io-woldock-4ade80?logo=docker&logoColor=white)](https://github.com/aakashv-dev/woldock/pkgs/container/woldock)
+[![Docker Hub](https://img.shields.io/badge/docker.io-aakashvdev%2Fwoldock-4ade80?logo=docker&logoColor=white)](https://hub.docker.com/r/aakashvdev/woldock)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8fa39d)](#-quick-start)
 [![PRs](https://img.shields.io/badge/PRs-welcome-4ade80)](#-contributing)
@@ -24,13 +25,15 @@
 ```bash
 docker run -d --name woldock --network host \
   -v woldock-data:/app/data \
-  ghcr.io/aakashv-dev/woldock:latest
+  aakashvdev/woldock:latest
 docker logs -f woldock     # first-run setup code
 ```
 
 Open <http://localhost:4321>, enter the setup code, and add your first machine.
 That is the whole install on a Linux Docker host. On Windows or macOS, run
 `node server.js` instead — Docker Desktop cannot broadcast Wake-on-LAN to your LAN.
+
+Also published to GHCR as `ghcr.io/aakashv-dev/woldock:latest`.
 
 ![WoLDock dashboard](docs/dashboard.jpeg)
 
@@ -121,19 +124,22 @@ start.cmd
 
 ### Docker
 
-Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR:
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to both registries:
+
+- **Docker Hub** — `docker.io/aakashvdev/woldock`
+- **GHCR** — `ghcr.io/aakashv-dev/woldock`
 
 ```bash
-docker pull ghcr.io/aakashv-dev/woldock:latest
+docker pull aakashvdev/woldock:latest
 
 docker run -d --name woldock \
   --network host \
   -v woldock-data:/app/data \
-  ghcr.io/aakashv-dev/woldock:latest
+  aakashvdev/woldock:latest
 docker logs -f woldock     # first-run setup code
 ```
 
-Tags: `latest` plus `1.0.0` / `1.0` / `1` for releases, `edge` for the tip of
+Tags: `latest` plus `1.0.1` / `1.0` / `1` for releases, `edge` for the tip of
 `main`, and immutable `sha-<commit>` builds.
 
 Prefer provisioning the password up front, especially in automation:
@@ -144,7 +150,7 @@ docker run -d --name woldock \
   -e WOLDOCK_USER=admin \
   -e WOLDOCK_PASSWORD='change-me-please' \
   -v woldock-data:/app/data \
-  ghcr.io/aakashv-dev/woldock:latest
+  aakashvdev/woldock:latest
 ```
 
 > **Host networking is required.** Wake-on-LAN is a broadcast, so the container
