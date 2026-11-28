@@ -4,6 +4,21 @@ All notable changes to WoLDock are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-11-28
+
+### Changed
+
+- Copyright holder is now **Aakash Varma** in `LICENSE`, the README and
+  `package.json`.
+- The README opens with a 60-second Docker one-liner and shows the app icon in
+  the header.
+- Removed the roadmap section.
+
+### Added
+
+- Docker Hub mirror workflow for the multi-arch images (enabled when
+  `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets are set).
+
 ## [1.0.0] - 2026-11-28
 
 First public release.
@@ -49,4 +64,5 @@ First public release.
   comparisons, per-IP login throttling with `Retry-After`, CSRF origin checks,
   CSP/frame/nosniff headers, and `Secure` cookies behind TLS.
 
+[1.0.1]: https://github.com/aakashv-dev/woldock/releases/tag/v1.0.1
 [1.0.0]: https://github.com/aakashv-dev/woldock/releases/tag/v1.0.0

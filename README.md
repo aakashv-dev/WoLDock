@@ -19,6 +19,19 @@
 
 </div>
 
+## Try it in 60 seconds
+
+```bash
+docker run -d --name woldock --network host \
+  -v woldock-data:/app/data \
+  ghcr.io/aakashv-dev/woldock:latest
+docker logs -f woldock     # first-run setup code
+```
+
+Open <http://localhost:4321>, enter the setup code, and add your first machine.
+That is the whole install on a Linux Docker host. On Windows or macOS, run
+`node server.js` instead — Docker Desktop cannot broadcast Wake-on-LAN to your LAN.
+
 ![WoLDock dashboard](docs/dashboard.jpeg)
 
 A tiny self-hosted control panel for your homelab. Add each machine by IP, see at
