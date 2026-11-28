@@ -1,9 +1,8 @@
 <div align="center">
 
-<h1>
-  <img src="public/icons/icon-192.png" alt="WoLDock icon" width="44" height="44">
-  WoLDock
-</h1>
+<img src="public/icons/icon-192.png" alt="WoLDock icon" width="64" height="64">
+
+<h1>WoLDock</h1>
 
 **Wake your homelab from anywhere.**
 
