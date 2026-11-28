@@ -36,6 +36,8 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          # Metadata updates need a PAT with Read, Write AND Delete scopes.
+          # A Read & Write token can push images but this API silently no-ops.
           jq -n \
             --arg description "Wake-on-LAN dashboard for your homelab. See what is online and wake it from anywhere." \
             --rawfile full_description docs/dockerhub-overview.md \
