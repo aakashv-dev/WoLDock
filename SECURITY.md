@@ -63,6 +63,9 @@ network you control:
 
 - No 2FA. Use a proxy/identity provider if you need it.
 - No per-user accounts or roles; API tokens are all-or-nothing.
+- API tokens do not expire unless created with a lifetime.
+- Login throttling lives in memory: a restart clears lockouts. It is a brake on
+  online guessing, not a defence against someone who controls the process.
 - Sessions are absolute-expiry (`SESSION_DAYS`), not sliding.
 - Logout signs out the current browser. Changing the password rotates the session
   generation and revokes every session on every device.

@@ -156,6 +156,11 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
+function sendAuthError(res, error) {
+  if (error.retryAfter) res.setHeader('Retry-After', String(error.retryAfter));
+  return sendJson(res, error.status || 400, { error: error.message });
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -586,7 +591,7 @@ async function handleApi(req, res, url) {
         expiresAt: new Date(session.expiresAt).toISOString(),
       });
     } catch (error) {
-      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof AuthError) return sendAuthError(res, error);
       throw error;
     }
   }
@@ -604,7 +609,7 @@ async function handleApi(req, res, url) {
       setSessionCookie(req, res, session);
       return sendJson(res, 200, { ok: true, user: session.user });
     } catch (error) {
-      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof AuthError) return sendAuthError(res, error);
       throw error;
     }
   }
@@ -629,7 +634,7 @@ async function handleApi(req, res, url) {
       setSessionCookie(req, res, session);
       return sendJson(res, 200, { ok: true });
     } catch (error) {
-      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof AuthError) return sendAuthError(res, error);
       throw error;
     }
   }
@@ -641,8 +646,13 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/tokens' && method === 'POST') {
     const body = await readJsonBody(req);
-    const created = await auth.createToken(body.name);
-    return sendJson(res, 201, created);
+    try {
+      const created = await auth.createToken(body.name, { expiresInDays: body.expiresInDays });
+      return sendJson(res, 201, created);
+    } catch (error) {
+      if (error instanceof AuthError) return sendAuthError(res, error);
+      throw error;
+    }
   }
 
   const tokenRoute = /^\/api\/tokens\/([0-9a-f-]{36})$/i.exec(pathname);
@@ -1022,14 +1032,15 @@ async function cliSetPassword() {
   console.log(`\n  Password set for "${username}". All sessions were invalidated.`);
 }
 
-async function cliAddToken(name) {
+async function cliAddToken(name, expiresInDays) {
   const cli = await createCliAuth();
-  const created = await cli.createToken(name || 'cli token');
+  const created = await cli.createToken(name || 'cli token', { expiresInDays });
   console.log('');
   console.log(`  Token "${created.meta.name}" created. Copy it now, it is not shown again:`);
   console.log('');
   console.log(`    ${created.token}`);
   console.log('');
+  console.log(`  Expires: ${created.meta.expiresAt ? created.meta.expiresAt.slice(0, 10) : 'never'}`);
   console.log('  Send it as: Authorization: Bearer <token>');
 }
 
@@ -1043,7 +1054,11 @@ async function cliListTokens() {
   console.log('');
   for (const token of tokens) {
     console.log(`  ${token.prefix}…  ${token.name}`);
-    console.log(`    id: ${token.id}  created: ${token.createdAt.slice(0, 10)}  last used: ${token.lastUsedAt ? token.lastUsedAt.slice(0, 10) : 'never'}`);
+    console.log(
+      `    id: ${token.id}  created: ${token.createdAt.slice(0, 10)}  ` +
+        `last used: ${token.lastUsedAt ? token.lastUsedAt.slice(0, 10) : 'never'}  ` +
+        `expires: ${token.expiresAt ? token.expiresAt.slice(0, 10) : 'never'}`,
+    );
   }
   console.log('');
 }
@@ -1056,6 +1071,7 @@ function printHelp() {
     node server.js                     start the dashboard
     node server.js --set-password      set or reset the admin password
     node server.js --add-token [name]  create an API token (printed once)
+        --expires-days N               give the token a lifetime (1-3650 days)
     node server.js --list-tokens       list API tokens
 
   Environment:
@@ -1114,7 +1130,11 @@ async function run() {
     return;
   }
   if (argv.some((arg) => arg === '--add-token' || arg.startsWith('--add-token='))) {
-    await cliAddToken(argValue(argv, '--add-token') || 'cli token');
+    const expires = argValue(argv, '--expires-days');
+    await cliAddToken(
+      argValue(argv, '--add-token') || 'cli token',
+      expires === null || expires === '' ? undefined : Number(expires),
+    );
     return;
   }
   if (argv.includes('--list-tokens')) {

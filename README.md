@@ -126,6 +126,38 @@ docker run -d --name woldock \
 > Linux — Unraid, Proxmox, Raspberry Pi. Docker Desktop's VM cannot broadcast onto
 > your physical LAN, so on Windows and macOS run the app with `node server.js`.
 
+### Run it on boot
+
+**Linux (systemd)** — a hardened unit is in
+[`deploy/woldock.service`](deploy/woldock.service):
+
+```bash
+sudo useradd --system --home /opt/woldock --shell /usr/sbin/nologin woldock
+sudo chown -R woldock:woldock /opt/woldock
+sudo cp deploy/woldock.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now woldock
+sudo journalctl -u woldock -f     # first-run setup code
+```
+
+Put `PORT=4321`, `AUTH_MODE=password`, `TRUST_PROXY=1` and friends in
+`/etc/woldock.env`; the unit reads it if present.
+
+**Windows (Task Scheduler)** — since it is a foreground Node process:
+
+1. Open **Task Scheduler → Create Task** (not "Basic Task").
+2. *General*: name it `WoLDock`, choose **Run whether user is logged on or not**.
+3. *Triggers*: **At startup**.
+4. *Actions*: **Start a program** → `C:\path\to\woldock\start.cmd`.
+   Set **Start in** to the project folder.
+5. *Settings*: enable **Restart the task if it fails**, every 1 minute.
+
+If you prefer a real Windows service, [NSSM](https://nssm.cc/) works:
+`nssm install WoLDock "C:\Program Files\nodejs\node.exe" server.js` with the
+project folder as *Startup directory*.
+
+**Docker** — `restart: unless-stopped` is already set in `docker-compose.yml`.
+
 ## 🔐 Authentication
 
 Three modes, chosen with `AUTH_MODE`:
@@ -170,12 +202,14 @@ Tokens are for machines, not browsers. Create one and copy it immediately — on
 its SHA-256 hash is stored:
 
 ```bash
-TOKEN=$(node server.js --add-token "nightly wake" | grep -o 'wld_[A-Za-z0-9_-]*')
+TOKEN=$(node server.js --add-token "nightly wake" --expires-days 90 | grep -o 'wld_[A-Za-z0-9_-]*')
 curl -H "Authorization: Bearer $TOKEN" http://localhost:4321/api/machines
 ```
 
-Revoke with `DELETE /api/tokens/:id` (see the API section). Tokens created from
-the CLI while the server is running are picked up automatically.
+Tokens never expire by default. Pass `--expires-days N` (CLI) or
+`expiresInDays: N` (API) when creating one to give it a lifetime; expired tokens
+are rejected and pruned automatically. Revoke any token with
+`DELETE /api/tokens/:id`.
 
 ### Sessions
 
@@ -452,7 +486,7 @@ Every endpoint except `/api/health` and `/api/auth/*` requires a session cookie 
 | `GET` | `/api/detect?ip=1.2.3.4` | Look up a MAC in the ARP table |
 | `GET` | `/api/network` | Interfaces and broadcast hints |
 | `GET` | `/api/tokens` | List tokens (metadata only) |
-| `POST` | `/api/tokens` | Create `{ name }`, returns the raw token once |
+| `POST` | `/api/tokens` | Create `{ name, expiresInDays? }`, returns the raw token once |
 | `DELETE` | `/api/tokens/:id` | Revoke a token |
 
 ```bash
@@ -487,7 +521,8 @@ woldock/
 ├── data/                   machines, auth, sessions, tokens (git-ignored)
 ├── deploy/
 │   ├── nginx.conf          Ready-to-edit reverse proxy
-│   └── Caddyfile           Minimal alternative
+│   ├── Caddyfile           Minimal alternative
+│   └── woldock.service     Hardened systemd unit
 ├── tools/wol-listen.js     Diagnostic magic packet listener
 ├── .github/workflows/ci.yml
 ├── Dockerfile
@@ -540,6 +575,8 @@ The full model is in [SECURITY.md](SECURITY.md). The short version:
 - Never expose the raw app port. Terminate TLS at a proxy and prefer a VPN.
 - `TRUST_PROXY=1` only behind a proxy you control.
 - Use a unique password; tokens for automation.
+- Login throttling is in-memory, so a restart clears lockouts. Throttled
+  responses are `429` with a `Retry-After` header.
 - There is no 2FA and no multi-user role model yet.
 
 Report vulnerabilities privately via GitHub's security advisory feature — not in a

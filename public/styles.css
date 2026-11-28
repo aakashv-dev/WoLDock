@@ -161,7 +161,11 @@ html {
   letter-spacing: 0.02em;
 }
 
-.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.topbar-utility { display: flex; align-items: center; gap: 8px; }
+
+.label-short { display: none; }
 
 .topbar-icon {
   width: 36px;
@@ -909,12 +913,17 @@ a.icon-btn { text-decoration: none; }
    Responsive
    ------------------------------------------------------------------ */
 
-@media (max-width: 720px) {
-  .topbar { flex-wrap: wrap; padding-inline: 18px; gap: 14px; }
-  .topbar-actions { width: 100%; }
-  .topbar-actions .btn { flex: 1; padding: 0 8px; }
+@media (max-width: 820px) {
+  .topbar { flex-wrap: wrap; padding-inline: 18px; gap: 12px; }
+  .topbar-actions { order: 3; width: 100%; margin-left: 0; gap: 6px; }
+  .topbar-actions .btn { flex: 1; padding: 0 6px; }
   .topbar-actions .btn span { font-size: 0.8rem; }
-  #discover-btn span { display: none; }
+  .topbar-actions .label-long { display: none; }
+  .topbar-actions .label-short { display: inline; }
+  .topbar-utility { margin-left: auto; }
+}
+
+@media (max-width: 720px) {
   .overview { gap: 18px; padding: 14px 16px; }
   .overview-right { width: 100%; margin-left: 0; justify-content: space-between; }
   .search input { width: 100%; }

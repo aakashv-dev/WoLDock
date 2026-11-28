@@ -33,32 +33,39 @@
     </div>
 
     <div class="topbar-actions">
-      <button id="discover-btn" class="btn btn-ghost" type="button" title="Scan the local network for devices">
+      <button id="discover-btn" class="btn btn-ghost" type="button" title="Scan the local network for devices" aria-label="Discover devices">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="2"/>
           <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/>
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>
         </svg>
-        <span>Discover</span>
+        <span class="label-long">Discover</span>
+        <span class="label-short">Scan</span>
       </button>
-      <button id="refresh-btn" class="btn btn-ghost" type="button" title="Refresh status (R)">
+      <button id="refresh-btn" class="btn btn-ghost" type="button" title="Refresh status (R)" aria-label="Refresh status">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
         </svg>
-        <span>Refresh</span>
+        <span class="label-long">Refresh</span>
+        <span class="label-short"></span>
       </button>
-      <button id="wake-all-btn" class="btn btn-ghost" type="button">
+      <button id="wake-all-btn" class="btn btn-ghost" type="button" aria-label="Wake all machines">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z"/>
         </svg>
-        <span>Wake all</span>
+        <span class="label-long">Wake all</span>
+        <span class="label-short">Wake</span>
       </button>
-      <button id="add-btn" class="btn btn-primary" type="button">
+      <button id="add-btn" class="btn btn-primary" type="button" aria-label="Add machine">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
           <path d="M12 5v14M5 12h14"/>
         </svg>
-        <span>Add machine</span>
+        <span class="label-long">Add machine</span>
+        <span class="label-short">Add</span>
       </button>
+    </div>
+
+    <div class="topbar-utility">
       <button id="account-btn" class="icon-btn topbar-icon" type="button" title="Account" aria-label="Account settings" hidden>
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"/>

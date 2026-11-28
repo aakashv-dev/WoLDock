@@ -1,0 +1,27 @@
+[Unit]
+Description=WoLDock - Wake-on-LAN dashboard
+Documentation=https://github.com/YOUR_USERNAME/woldock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=woldock
+Group=woldock
+WorkingDirectory=/opt/woldock
+Environment=NODE_ENV=production
+# Optional: PORT, HOST, AUTH_MODE, TRUST_PROXY, ...
+EnvironmentFile=-/etc/woldock.env
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the app only needs to write its data directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/woldock/data
+
+[Install]
+WantedBy=multi-user.target
