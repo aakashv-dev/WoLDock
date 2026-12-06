@@ -913,6 +913,9 @@ a.icon-btn { text-decoration: none; }
 
 .power-error { margin: 14px 22px 0; }
 
+/* A later .form-error rule otherwise wins and removes the dialog padding. */
+.dialog .power-error { margin: 14px 22px 0; }
+
 .field input:focus {
   outline: none;
   border-color: rgba(74, 222, 128, 0.5);
@@ -1054,14 +1057,25 @@ a.icon-btn { text-decoration: none; }
 
 .toasts {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  inset: auto 18px 18px auto;
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-width: min(380px, calc(100vw - 36px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  pointer-events: none;
 }
+
+/* Toasts are a manual popover so they render above modal dialogs. */
+.toasts:not(:popover-open) { display: none; }
+
+.toast { pointer-events: auto; }
 
 .toast {
   display: flex;

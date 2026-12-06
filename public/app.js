@@ -179,6 +179,25 @@ async function api(path, { allowUnauthorized = false, ...options } = {}) {
 
 let toastSeq = 0;
 
+function showToastLayer() {
+  if (typeof els.toasts.showPopover !== 'function') return;
+  try {
+    if (!els.toasts.matches(':popover-open')) els.toasts.showPopover();
+  } catch {
+    /* popover not available in this context */
+  }
+}
+
+function hideToastLayerIfEmpty() {
+  if (els.toasts.children.length) return;
+  if (typeof els.toasts.hidePopover !== 'function') return;
+  try {
+    if (els.toasts.matches(':popover-open')) els.toasts.hidePopover();
+  } catch {
+    /* ignore */
+  }
+}
+
 function toast(message, type = 'success', timeout = 4200) {
   const el = document.createElement('div');
   el.className = 'toast';
@@ -186,11 +205,15 @@ function toast(message, type = 'success', timeout = 4200) {
   el.dataset.toastId = String(++toastSeq);
   el.textContent = message;
   els.toasts.append(el);
+  showToastLayer();
 
   const remove = () => {
     if (!el.isConnected) return;
     el.classList.add('is-leaving');
-    setTimeout(() => el.remove(), 180);
+    setTimeout(() => {
+      el.remove();
+      hideToastLayerIfEmpty();
+    }, 180);
   };
 
   setTimeout(remove, timeout);
