@@ -124,6 +124,11 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
 
+          # Setup scripts are public (no secrets) and served by the app.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/setup/power-linux.sh)" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/setup/power-windows.ps1)" = "200"
+          curl -s http://127.0.0.1:4321/setup/power-linux.sh | grep -q 'WoLDock power control is ready'
+
           # The app process must run as node yet still send ICMP (status and
           # discovery). The entrypoint grants an ambient CAP_NET_RAW.
           test "$(docker exec woldock-ci sh -c 'grep "^Uid:" /proc/1/status' | awk '{print $2}')" = "1000"
@@ -141,6 +146,27 @@ jobs:
             http://127.0.0.1:4321/api/machines > /dev/null
 
           curl -s -b cookies.txt "http://127.0.0.1:4321/api/status?force=1" | grep -q '"online":true'
+
+          # Power control: ssh is present, unconfigured actions are rejected,
+          # and key generation works.
+          docker exec woldock-ci sh -c 'command -v ssh >/dev/null && ssh -V 2>&1 | grep -q OpenSSH'
+
+          POWER_ID=$(curl -s -b cookies.txt -H 'Content-Type: application/json' \
+            -d '{"name":"powerless","ip":"192.0.2.1","mac":"02:00:00:00:00:02"}' \
+            http://127.0.0.1:4321/api/machines | jq -r '.machine.id')
+          test -n "$POWER_ID" && test "$POWER_ID" != "null"
+
+          test "$(curl -s -b cookies.txt -X POST -H 'Content-Type: application/json' \
+            -d '{"action":"off"}' -o /dev/null -w '%{http_code}' \
+            "http://127.0.0.1:4321/api/machines/$POWER_ID/power")" = "409"
+
+          curl -s -b cookies.txt -X POST \
+            "http://127.0.0.1:4321/api/machines/$POWER_ID/power/key" \
+            | jq -e '.publicKey | startswith("ssh-ed25519 ")'
+
+          # Rotation requires power control to be enabled.
+          test "$(curl -s -b cookies.txt -X POST -o /dev/null -w '%{http_code}' \
+            "http://127.0.0.1:4321/api/machines/$POWER_ID/power/key/rotate")" = "409"
 
           docker logs woldock-ci
           docker rm -f woldock-ci

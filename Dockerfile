@@ -14,7 +14,7 @@ ENV NODE_ENV=production
 
 # iputils provides ping; util-linux provides setpriv, which runs the app as the
 # unprivileged user with an ambient CAP_NET_RAW so ICMP works on any host.
-RUN apk add --no-cache iputils util-linux
+RUN apk add --no-cache iputils util-linux openssh-client
 
 COPY package.json server.js LICENSE ./
 COPY lib ./lib

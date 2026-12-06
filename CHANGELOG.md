@@ -4,6 +4,29 @@ All notable changes to WoLDock are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-06
+
+### Added
+
+- Optional per-machine **power control over SSH** — shut down or restart from an
+  online card, with a confirmation dialog and a 3-minute status watch.
+- **Generate SSH key** and **Test connection** in the machine dialog; keys are
+  stored under `data/keys` and never exposed by the API.
+- One-paste target setup scripts served by WoLDock, with the command generated in
+  the dialog (`/setup/power-linux.sh` and `/setup/power-windows.ps1`).
+- Explicit SSH key rotation: the new key is installed and verified before the old
+  one is removed. Deleting a machine removes its local key files.
+- Append-only action log at `data/actions.jsonl` (machine, action, user, result).
+- `openssh-client` is now included in the container image.
+
+### Changed
+
+- Power actions are limited to `off` and `reboot`, rate limited per machine, and
+  require a valid session or API token.
+- `.gitignore` now excludes generated keys and the action log.
+
+[1.1.0]: https://github.com/aakashv-dev/woldock/releases/tag/v1.1.0
+
 ## [1.0.1] - 2026-11-28
 
 ### Changed
