@@ -514,7 +514,7 @@ uses a dedicated key, never a password.
 1. Edit the machine → **Power control (SSH)** → enable.
 2. Pick the operating system, SSH user and port.
 3. Press **Generate**, then copy the public key to the target (below).
-4. Press **Test connection**, then save.
+4. Press **Test connection** (it uses the values currently in the form), then save.
 
 Defaults, used when the command fields are empty:
 

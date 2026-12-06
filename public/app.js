@@ -661,10 +661,13 @@ async function testPowerConnection() {
   const previous = button.textContent;
   button.disabled = true;
   button.textContent = 'Testing…';
-  showPowerStatus('Testing saved settings…');
+  showPowerStatus('Testing current settings…');
 
   try {
-    const result = await api(`/api/machines/${editingId}/power/test`, { method: 'POST' });
+    const result = await api(`/api/machines/${editingId}/power/test`, {
+      method: 'POST',
+      body: JSON.stringify({ power: powerFromForm() }),
+    });
     showPowerStatus(result.output ? `SSH OK: ${result.output}` : 'SSH OK', 'ok');
   } catch (error) {
     showPowerStatus(error.message, 'error');
@@ -817,6 +820,19 @@ function showPowerStatus(message, type = '') {
   els.powerTestStatus.className = type === 'ok' ? 'hint is-ok' : type === 'error' ? 'hint is-error' : 'hint';
 }
 
+function powerFromForm() {
+  return {
+    enabled: fields.powerEnabled.checked,
+    os: fields.powerOs.value,
+    user: fields.powerUser.value.trim(),
+    port: Number(fields.powerPort.value) || 22,
+    keyPath: fields.powerKey.value.trim(),
+    commandOff: fields.powerOff.value.trim(),
+    commandReboot: fields.powerReboot.value.trim(),
+    commandTest: fields.powerTest.value.trim(),
+  };
+}
+
 function refreshPowerControls() {
   const enabled = fields.powerEnabled.checked;
   for (const control of els.powerFields.querySelectorAll('input, select, textarea, button')) {
@@ -917,16 +933,7 @@ async function submitForm(event) {
     url: fields.url.value.trim(),
     favorite: Boolean(editingMachine?.favorite),
     broadcast: fields.broadcast.value.trim() || '255.255.255.255',
-    power: {
-      enabled: fields.powerEnabled.checked,
-      os: fields.powerOs.value,
-      user: fields.powerUser.value.trim(),
-      port: Number(fields.powerPort.value) || 22,
-      keyPath: fields.powerKey.value.trim(),
-      commandOff: fields.powerOff.value.trim(),
-      commandReboot: fields.powerReboot.value.trim(),
-      commandTest: fields.powerTest.value.trim(),
-    },
+    power: powerFromForm(),
   };
 
   els.saveBtn.disabled = true;

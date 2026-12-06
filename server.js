@@ -1121,11 +1121,20 @@ async function handleApi(req, res, url) {
     }
 
     if (action === '/power/test' && method === 'POST') {
-      if (!machine.power?.enabled) {
+      const body = await readJsonBody(req);
+      const override = body.power && typeof body.power === 'object' ? body.power : {};
+      const merged = normalizePower({ ...(machine.power || {}), ...override });
+
+      if (merged.errors.length) {
+        return sendJson(res, 400, { error: merged.errors[0], errors: merged.errors });
+      }
+      if (!merged.value.enabled) {
         return sendJson(res, 409, { error: 'Power control is not configured for this machine.' });
       }
+
+      const candidate = { ...machine, power: merged.value };
       try {
-        const result = await runSsh(machine, testCommandFor(machine));
+        const result = await runSsh(candidate, testCommandFor(candidate));
         const failure = sshFailure(result);
         if (failure) return sendJson(res, 502, { error: failure });
         return sendJson(res, 200, { ok: true, output: result.stdout || 'ok' });

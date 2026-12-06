@@ -6,6 +6,7 @@ data/machines.json
 data/*.json
 data/*.jsonl
 data/keys/
+data/known_hosts
 data/*.tmp
 
 .env
