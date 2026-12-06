@@ -115,9 +115,13 @@ jobs:
             TAGS="edge sha-$(git rev-parse --short HEAD)"
           fi
 
+          # GHCR references must be lowercase, but github.repository keeps the
+          # repository's display casing (e.g. aakashv-dev/WoLDock).
+          GHCR_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
           for TAG in $TAGS; do
             echo "Mirroring $TAG"
             docker buildx imagetools create \
               -t "docker.io/$DOCKERHUB_USERNAME/woldock:$TAG" \
-              "ghcr.io/${{ github.repository }}:$TAG"
+              "$GHCR_IMAGE:$TAG"
           done
