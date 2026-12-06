@@ -16,6 +16,8 @@ const API = {
 
 const WAKE_WINDOW_MS = 180000;
 const POWER_WINDOW_MS = 180000;
+// Both setup scripts create this account; it is only a default, not a limit.
+const DEFAULT_POWER_USER = 'woldock';
 const POLL_INTERVAL_MS = 12000;
 const WAKE_POLL_INTERVAL_MS = 5000;
 const POWER_POLL_INTERVAL_MS = 5000;
@@ -671,7 +673,7 @@ async function generatePowerKey() {
 
     state.setupPublicKey = result.publicKey;
     state.setupTab = fields.powerOs.value === 'windows' ? 'windows' : 'linux';
-    if (!fields.powerUser.value.trim()) fields.powerUser.value = 'woldock';
+    if (!fields.powerUser.value.trim()) fields.powerUser.value = DEFAULT_POWER_USER;
     els.powerSetup.hidden = false;
     renderSetupCommand();
 
@@ -847,6 +849,7 @@ function startPowerWatch() {
 
 function resetForm() {
   els.form.reset();
+  fields.powerUser.value = DEFAULT_POWER_USER;
   els.formError.hidden = true;
   els.formError.textContent = '';
   hideFormNotice();
@@ -872,7 +875,7 @@ function powerFromForm() {
   return {
     enabled: fields.powerEnabled.checked,
     os: fields.powerOs.value,
-    user: fields.powerUser.value.trim(),
+    user: fields.powerUser.value.trim() || DEFAULT_POWER_USER,
     port: Number(fields.powerPort.value) || 22,
     keyPath: fields.powerKey.value.trim(),
     commandOff: fields.powerOff.value.trim(),
@@ -1020,7 +1023,7 @@ function openEditDialog(machine) {
   const power = machine.power || {};
   fields.powerEnabled.checked = Boolean(power.enabled);
   fields.powerOs.value = power.os === 'windows' ? 'windows' : 'linux';
-  fields.powerUser.value = power.user || '';
+  fields.powerUser.value = power.user || DEFAULT_POWER_USER;
   fields.powerPort.value = power.port || 22;
   fields.powerKey.value = power.keyPath || '';
   fields.powerOff.value = power.commandOff || '';
@@ -1310,7 +1313,12 @@ function bindEvents() {
   els.form.addEventListener('submit', submitForm);
   els.detectBtn.addEventListener('click', detectMacAddress);
   els.confirmDeleteBtn.addEventListener('click', confirmDelete);
-  els.powerEnabled.addEventListener('change', refreshPowerControls);
+  els.powerEnabled.addEventListener('change', () => {
+    if (fields.powerEnabled.checked && !fields.powerUser.value.trim()) {
+      fields.powerUser.value = DEFAULT_POWER_USER;
+    }
+    refreshPowerControls();
+  });
   els.generatePowerKeyBtn.addEventListener('click', generatePowerKey);
   els.rotatePowerKeyBtn.addEventListener('click', openRotateDialog);
   els.rotateConfirmBtn.addEventListener('click', confirmRotateKey);
