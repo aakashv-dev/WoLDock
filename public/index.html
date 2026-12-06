@@ -238,11 +238,27 @@
             <span id="power-test-status" class="hint"></span>
           </div>
 
-          <div id="public-key-box" class="public-key" hidden>
-            <label for="public-key-text">Public key — add this to the target's authorized_keys</label>
-            <textarea id="public-key-text" rows="3" readonly class="mono"></textarea>
-            <button id="copy-public-key" type="button" class="btn btn-ghost btn-small">Copy public key</button>
+          <div id="power-setup" class="power-setup" hidden>
+            <div class="setup-tabs" role="tablist" aria-label="Target operating system">
+              <button type="button" class="setup-tab is-active" data-setup-tab="linux" role="tab" aria-selected="true">Linux</button>
+              <button type="button" class="setup-tab" data-setup-tab="windows" role="tab" aria-selected="false">Windows</button>
+            </div>
+            <p class="hint">Paste this into the target — it creates an SSH user named <code>woldock</code>. Then press <b>Test connection</b> and save.</p>
+            <textarea id="setup-command" rows="3" readonly class="mono"></textarea>
+            <div class="setup-actions">
+              <button id="copy-setup-command" type="button" class="btn btn-ghost btn-small">Copy command</button>
+              <a id="view-setup-script" class="hint" target="_blank" rel="noopener noreferrer" href="#">View script</a>
+            </div>
           </div>
+
+          <details class="power-advanced" id="manual-key-details">
+            <summary>Manual key</summary>
+            <div id="public-key-box" class="public-key" hidden>
+              <label for="public-key-text">Public key — for a manual authorized_keys setup</label>
+              <textarea id="public-key-text" rows="3" readonly class="mono"></textarea>
+              <button id="copy-public-key" type="button" class="btn btn-ghost btn-small">Copy public key</button>
+            </div>
+          </details>
 
           <details class="power-advanced">
             <summary>Advanced commands</summary>

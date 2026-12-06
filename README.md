@@ -512,9 +512,34 @@ uses a dedicated key, never a password.
 ### Configure
 
 1. Edit the machine → **Power control (SSH)** → enable.
-2. Pick the operating system, SSH user and port.
-3. Press **Generate**, then copy the public key to the target (below).
-4. Press **Test connection** (it uses the values currently in the form), then save.
+2. Pick the OS. Leave the user as `woldock` and port `22`; the setup script creates that account.
+3. Press **Generate**. The dialog builds a setup command containing your key.
+4. Paste it into the target (Linux shell, or elevated PowerShell).
+5. Press **Test connection** — it uses the values currently in the form — then **Save**.
+
+The generated command looks like this; the dialog fills in your dashboard URL and key:
+
+```bash
+# Linux target
+curl -fsSL http://<dashboard>:4321/setup/power-linux.sh | sudo bash -s -- 'ssh-ed25519 AAAA...'
+```
+
+```powershell
+# Windows target, elevated PowerShell
+$env:WOLDOCK_PUBLIC_KEY='ssh-ed25519 AAAA...'; irm http://<dashboard>:4321/setup/power-windows.ps1 | iex
+```
+
+Both scripts are served by WoLDock (`/setup/...`), are safe to re-run, and create
+a dedicated `woldock` account. **View script** opens the exact script if you want
+to inspect it first.
+
+What the scripts do:
+
+- **Linux** — create the `woldock` user, install the key, allow only
+  `poweroff`/`reboot` through sudo, and install OpenSSH Server if it is missing.
+- **Windows** — enable OpenSSH Server, create a dedicated local administrator,
+  install the key with the required ACLs, limit SSH logins to that user, and open
+  the firewall rule.
 
 Defaults, used when the command fields are empty:
 
@@ -528,53 +553,18 @@ non-standard paths. The private key is written to `data/keys/` and never returne
 by the API. The API accepts only `off` and `reboot`; it cannot run arbitrary
 commands.
 
-### Target setup — Linux
+### Manual setup (advanced)
 
-```bash
-# dedicated user
-sudo useradd -m -s /bin/bash woldock
-sudo install -d -m 700 -o woldock -g woldock /home/woldock/.ssh
+If you prefer not to run the generated script, open **View script** and replicate
+the steps. The requirements are:
 
-# paste the generated public key
-sudo tee /home/woldock/.ssh/authorized_keys >/dev/null <<'EOF'
-ssh-ed25519 AAAA... woldock@machine
-EOF
-sudo chown woldock:woldock /home/woldock/.ssh/authorized_keys
-sudo chmod 600 /home/woldock/.ssh/authorized_keys
-
-# allow only the two power commands without a password
-echo 'woldock ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot' \
-  | sudo tee /etc/sudoers.d/woldock-power
-sudo chmod 440 /etc/sudoers.d/woldock-power
-```
-
-Check `command -v systemctl` and adjust the sudoers paths if needed. Test from the
-WoLDock host:
-
-```bash
-ssh -i data/keys/<machine>_ed25519 -o BatchMode=yes woldock@192.168.1.50 "exit 0"
-```
-
-### Target setup — Windows
-
-Enable OpenSSH Server and add the key for an **administrator** account:
-
-```powershell
-Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
-Start-Service sshd
-Set-Service sshd -StartupType Automatic
-
-Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" -Value 'ssh-ed25519 AAAA... woldock@machine'
-icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"
-```
-
-Windows stores administrator keys in a shared file, so add `AllowUsers <user>` to
-`C:\ProgramData\ssh\sshd_config` to stop the key from logging in as other admin
-accounts. Then:
-
-```powershell
-Restart-Service sshd
-```
+- **Linux** — an SSH user (e.g. `woldock`) whose `authorized_keys` contains the
+  public key, plus a sudoers entry allowing only `poweroff` and `reboot` without
+  a password.
+- **Windows** — OpenSSH Server enabled, the key in
+  `C:\ProgramData\ssh\administrators_authorized_keys` with ACLs limited to
+  Administrators/SYSTEM, and `AllowUsers <user>` in `sshd_config` so the shared
+  admin key cannot log in as other administrators.
 
 ### Docker
 
@@ -680,6 +670,7 @@ woldock/
 │   ├── styles.css          Dark theme, cards, dialogs
 │   ├── app.js              State, rendering, polling, discovery
 │   ├── login.html/.css/.js Login and first-run setup
+│   ├── setup/              One-paste Linux/Windows target setup scripts
 │   ├── manifest.webmanifest
 │   ├── sw.js               Network-first service worker
 │   └── icons/              Generated app icons
@@ -740,6 +731,8 @@ The full model is in [SECURITY.md](SECURITY.md). The short version:
 - Use a unique password; tokens for automation.
 - Power actions are session/token gated, rate limited, and logged to
   `data/actions.jsonl`; the API only accepts `off` and `reboot`.
+- The `/setup/` scripts are unauthenticated so targets can fetch them. They
+  contain no secrets and only do something when executed as root/Administrator.
 - Login throttling is in-memory, so a restart clears lockouts. Throttled
   responses are `429` with a `Retry-After` header.
 - There is no 2FA and no multi-user role model yet.

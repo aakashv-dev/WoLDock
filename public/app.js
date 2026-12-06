@@ -29,6 +29,9 @@ const state = {
   filter: '',
   lastChecked: null,
   reachedServer: true,
+  primaryAddress: null,
+  setupPublicKey: null,
+  setupTab: 'linux',
 };
 
 const els = {
@@ -93,6 +96,11 @@ const els = {
   publicKeyBox: document.getElementById('public-key-box'),
   publicKeyText: document.getElementById('public-key-text'),
   copyPublicKeyBtn: document.getElementById('copy-public-key'),
+  manualKeyDetails: document.getElementById('manual-key-details'),
+  powerSetup: document.getElementById('power-setup'),
+  setupCommand: document.getElementById('setup-command'),
+  copySetupCommandBtn: document.getElementById('copy-setup-command'),
+  viewSetupScript: document.getElementById('view-setup-script'),
   powerHint: document.getElementById('power-hint'),
   broadcastHint: document.getElementById('broadcast-hint'),
   toasts: document.getElementById('toasts'),
@@ -484,6 +492,7 @@ async function loadNetworkInfo() {
     const network = await api(API.network);
     const interfaces = network.interfaces || [];
     const iface = interfaces.find((entry) => entry.primary) || interfaces[0];
+    state.primaryAddress = iface?.address || null;
     if (iface) {
       els.broadcastHint.textContent =
         `Your subnet broadcast is ${iface.broadcast}. Default is the global broadcast 255.255.255.255.`;
@@ -632,6 +641,12 @@ async function generatePowerKey() {
     fields.powerKey.value = result.keyPath;
     els.publicKeyText.value = result.publicKey;
     els.publicKeyBox.hidden = false;
+
+    state.setupPublicKey = result.publicKey;
+    state.setupTab = fields.powerOs.value === 'windows' ? 'windows' : 'linux';
+    if (!fields.powerUser.value.trim()) fields.powerUser.value = 'woldock';
+    els.powerSetup.hidden = false;
+    renderSetupCommand();
 
     const machine = state.machines.find((m) => m.id === editingId);
     if (machine) {
@@ -809,6 +824,11 @@ function resetForm() {
   hideFormNotice();
   els.publicKeyBox.hidden = true;
   els.publicKeyText.value = '';
+  if (els.manualKeyDetails) els.manualKeyDetails.open = false;
+  state.setupPublicKey = null;
+  els.powerSetup.hidden = true;
+  els.setupCommand.value = '';
+  els.viewSetupScript.href = '#';
   els.powerTestStatus.textContent = '';
   els.powerTestStatus.className = 'hint';
   for (const input of Object.values(fields)) input.removeAttribute('aria-invalid');
@@ -831,6 +851,52 @@ function powerFromForm() {
     commandReboot: fields.powerReboot.value.trim(),
     commandTest: fields.powerTest.value.trim(),
   };
+}
+
+function setupOrigin() {
+  const host = window.location.hostname;
+  const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (local && state.primaryAddress) {
+    const port = window.location.port ? `:${window.location.port}` : '';
+    return `http://${state.primaryAddress}${port}`;
+  }
+  return window.location.origin;
+}
+
+function updateSetupTabs() {
+  for (const button of els.powerSetup.querySelectorAll('[data-setup-tab]')) {
+    const active = button.dataset.setupTab === state.setupTab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+}
+
+function renderSetupCommand() {
+  if (!state.setupPublicKey) return;
+
+  const origin = setupOrigin();
+  const key = state.setupPublicKey;
+  const command = state.setupTab === 'windows'
+    ? `$env:WOLDOCK_PUBLIC_KEY='${key}'; irm ${origin}/setup/power-windows.ps1 | iex`
+    : `curl -fsSL ${origin}/setup/power-linux.sh | sudo bash -s -- '${key}'`;
+
+  els.setupCommand.value = command;
+  els.viewSetupScript.href = `${origin}/setup/power-${state.setupTab}.${state.setupTab === 'windows' ? 'ps1' : 'sh'}`;
+  els.viewSetupScript.textContent = state.setupTab === 'windows' ? 'View PowerShell script' : 'View shell script';
+  updateSetupTabs();
+}
+
+async function copySetupCommand() {
+  const value = els.setupCommand.value.trim();
+  if (!value) return;
+
+  try {
+    await navigator.clipboard.writeText(value);
+    toast('Setup command copied', 'success');
+  } catch {
+    els.setupCommand.select();
+    toast('Press Ctrl+C to copy the command', 'info');
+  }
 }
 
 function refreshPowerControls() {
@@ -1168,8 +1234,24 @@ function bindEvents() {
   els.generatePowerKeyBtn.addEventListener('click', generatePowerKey);
   els.testPowerBtn.addEventListener('click', testPowerConnection);
   els.copyPublicKeyBtn.addEventListener('click', copyPublicKey);
+  els.copySetupCommandBtn.addEventListener('click', copySetupCommand);
   els.powerOffBtn.addEventListener('click', () => runPowerAction('off'));
   els.powerRestartBtn.addEventListener('click', () => runPowerAction('restart'));
+
+  for (const tab of els.powerSetup.querySelectorAll('[data-setup-tab]')) {
+    tab.addEventListener('click', () => {
+      state.setupTab = tab.dataset.setupTab === 'windows' ? 'windows' : 'linux';
+      fields.powerOs.value = state.setupTab;
+      renderSetupCommand();
+    });
+  }
+
+  fields.powerOs.addEventListener('change', () => {
+    if (!els.powerSetup.hidden) {
+      state.setupTab = fields.powerOs.value === 'windows' ? 'windows' : 'linux';
+      renderSetupCommand();
+    }
+  });
 
   els.search.addEventListener('input', (event) => {
     state.filter = event.target.value.trim();

@@ -12,6 +12,8 @@ All notable changes to WoLDock are documented here. The format follows
   online card, with a confirmation dialog and a 3-minute status watch.
 - **Generate SSH key** and **Test connection** in the machine dialog; keys are
   stored under `data/keys` and never exposed by the API.
+- One-paste target setup scripts served by WoLDock, with the command generated in
+  the dialog (`/setup/power-linux.sh` and `/setup/power-windows.ps1`).
 - Append-only action log at `data/actions.jsonl` (machine, action, user, result).
 - `openssh-client` is now included in the container image.
 

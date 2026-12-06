@@ -838,6 +838,66 @@ a.icon-btn { text-decoration: none; }
 
 .public-key .btn { align-self: flex-start; }
 
+.power-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  border-radius: 10px;
+  background: rgba(74, 222, 128, 0.04);
+}
+
+.setup-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.setup-tab {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  padding: 5px 10px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.setup-tab.is-active {
+  color: var(--accent);
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.power-setup textarea {
+  width: 100%;
+  min-height: 58px;
+  max-height: 120px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  resize: vertical;
+}
+
+.setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.power-setup code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  font-family: var(--mono);
+  font-size: 0.95em;
+}
+
 .power-advanced {
   border-top: 1px dashed var(--border);
   padding-top: 6px;

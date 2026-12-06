@@ -124,6 +124,11 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/api/machines)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/login)" = "200"
 
+          # Setup scripts are public (no secrets) and served by the app.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/setup/power-linux.sh)" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4321/setup/power-windows.ps1)" = "200"
+          curl -s http://127.0.0.1:4321/setup/power-linux.sh | grep -q 'WoLDock power control is ready'
+
           # The app process must run as node yet still send ICMP (status and
           # discovery). The entrypoint grants an ambient CAP_NET_RAW.
           test "$(docker exec woldock-ci sh -c 'grep "^Uid:" /proc/1/status' | awk '{print $2}')" = "1000"
