@@ -141,7 +141,7 @@ docker run -d --name woldock \
 docker logs -f woldock     # first-run setup code
 ```
 
-Tags: `latest` plus `1.0.1` / `1.0` / `1` for releases, `edge` for the tip of
+Tags: `latest` plus `1.1.0` / `1.1` / `1` for releases, `edge` for the tip of
 `main`, and immutable `sha-<commit>` builds.
 
 Prefer provisioning the password up front, especially in automation:

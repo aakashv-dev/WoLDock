@@ -50,7 +50,7 @@ Terminate TLS at nginx, Caddy, Tailscale or Cloudflare Tunnel before exposing it
 
 ## Tags
 
-`latest`, `1.0.1`, `1.0`, `1`, `edge`, and immutable `sha-<commit>` builds.
+`latest`, `1.1.0`, `1.1`, `1`, `edge`, and immutable `sha-<commit>` builds.
 
 ## Requirements
 
