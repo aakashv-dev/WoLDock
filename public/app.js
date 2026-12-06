@@ -763,9 +763,10 @@ async function runPowerAction(action) {
   els.powerError.hidden = true;
 
   try {
+    // The UI calls it "restart"; the API accepts "reboot".
     await api(`/api/machines/${id}/power`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action: action === 'restart' ? 'reboot' : 'off' }),
     });
 
     closeDialog(els.powerDialog);
