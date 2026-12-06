@@ -38,6 +38,12 @@ const PROXY_AUTH_HEADER = process.env.PROXY_AUTH_HEADER || 'x-auth-request-user'
 const REMEMBER_DAYS = Math.max(1, Math.min(365, Number(process.env.SESSION_DAYS) || 30));
 const VERSION = require('./package.json').version;
 
+const KEYS_DIR = path.join(DATA_DIR, 'keys');
+const KNOWN_HOSTS_FILE = path.join(DATA_DIR, 'known_hosts');
+const ACTIONS_LOG = path.join(DATA_DIR, 'actions.jsonl');
+const POWER_COOLDOWN_MS = 5000;
+const POWER_TIMEOUT_MS = 20000;
+
 let auth = null;
 
 const CSP = [
@@ -580,6 +586,233 @@ async function wakeMachine(machine) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Power control (SSH)                                                 */
+/* ------------------------------------------------------------------ */
+
+const POWER_DEFAULTS = {
+  linux: {
+    off: 'sudo -n systemctl poweroff',
+    reboot: 'sudo -n systemctl reboot',
+    test: 'exit 0',
+  },
+  windows: {
+    off: 'shutdown /s /t 0',
+    reboot: 'shutdown /r /t 0',
+    test: 'exit 0',
+  },
+};
+
+const powerActions = new Map(); // machine id -> { running, lastAt }
+
+function resolveKeyPath(keyPath) {
+  const raw = String(keyPath || '').trim();
+  if (!raw) return null;
+  const resolved = path.resolve(DATA_DIR, raw);
+  if (resolved === KEYS_DIR || !resolved.startsWith(KEYS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function sshCommandFor(machine, action) {
+  const defaults = POWER_DEFAULTS[machine.power?.os] || POWER_DEFAULTS.linux;
+  const override = action === 'off' ? machine.power?.commandOff : machine.power?.commandReboot;
+  return String(override || defaults[action] || '').trim();
+}
+
+function testCommandFor(machine) {
+  return String(machine.power?.commandTest || '').trim() || POWER_DEFAULTS.linux.test;
+}
+
+function runSsh(machine, command) {
+  const keyPath = resolveKeyPath(machine.power?.keyPath);
+  if (!keyPath) {
+    return Promise.reject(
+      Object.assign(new Error('SSH key must be stored under data/keys. Generate a key first.'), {
+        status: 400,
+      }),
+    );
+  }
+
+  const knownHosts = KNOWN_HOSTS_FILE.replace(/\\/g, '/');
+  const args = [
+    '-i', keyPath,
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=6',
+    '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', `UserKnownHostsFile="${knownHosts}"`,
+    '-p', String(machine.power.port || 22),
+    `${machine.power.user}@${machine.ip}`,
+    command,
+  ];
+
+  return new Promise((resolve) => {
+    execFile('ssh', args, { timeout: POWER_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+      resolve({
+        error,
+        exitCode: error ? (typeof error.code === 'number' ? error.code : null) : 0,
+        timedOut: Boolean(error && (error.killed || error.signal === 'SIGTERM')),
+        stdout: String(stdout || '').trim(),
+        stderr: String(stderr || '').trim(),
+      });
+    });
+  });
+}
+
+const BENIGN_SSH = /connection to .* closed|closed by remote host|connection reset by peer|broken pipe|connection closed/i;
+
+function sshFailure(result) {
+  if (result.error?.code === 'ENOENT') {
+    return 'SSH client not found. Install openssh-client in the container.';
+  }
+
+  const text = `${result.stderr}\n${result.stdout}`;
+  if (/kex_exchange_identification|banner exchange/i.test(text)) {
+    return 'SSH handshake failed. Check that sshd is running on the target port.';
+  }
+  if (/permission denied/i.test(text)) {
+    return 'SSH authentication failed. Check the username and the authorized key.';
+  }
+  if (/host key verification failed/i.test(text)) {
+    return 'SSH host key verification failed. Remove the old entry from data/known_hosts and retry.';
+  }
+  if (/connection refused/i.test(text)) {
+    return 'SSH connection refused. Is sshd running on the target port?';
+  }
+  if (/connection timed out|timed out/i.test(text)) {
+    return 'SSH connection timed out. Check the IP, port and firewall.';
+  }
+  if (/could not resolve hostname|no route to host|network is unreachable/i.test(text)) {
+    return 'Target unreachable. Check the IP address and network.';
+  }
+  if (/identity file .* not accessible|no such identity|load key .* invalid format/i.test(text)) {
+    return 'SSH key could not be read. Generate a new key.';
+  }
+  if (result.timedOut) return 'SSH timed out. The machine did not answer.';
+  if (result.exitCode === 0) return null;
+  // Shutting down drops the session; that is expected, not a failure.
+  if (BENIGN_SSH.test(text)) return null;
+  return result.stderr || `SSH exited with code ${result.exitCode}.`;
+}
+
+function runKeygen(args) {
+  return new Promise((resolve, reject) => {
+    execFile('ssh-keygen', args, { timeout: 15000, windowsHide: true }, (error, stdout, stderr) => {
+      if (error) {
+        reject(new Error(String(stderr || error.message).trim() || 'ssh-keygen failed'));
+        return;
+      }
+      resolve(String(stdout || ''));
+    });
+  });
+}
+
+async function ensurePowerKey(machine) {
+  await fs.mkdir(KEYS_DIR, { recursive: true, mode: 0o700 });
+
+  const relative = path.join('keys', `${machine.id}_ed25519`).replace(/\\/g, '/');
+  const privatePath = path.join(DATA_DIR, relative);
+  const publicPath = `${privatePath}.pub`;
+
+  try {
+    const publicKey = await fs.readFile(publicPath, 'utf8');
+    return { keyPath: relative, publicKey: publicKey.trim(), created: false };
+  } catch {
+    /* no public key yet */
+  }
+
+  // A private key without its .pub file: derive the public half instead of
+  // destroying an existing key.
+  try {
+    await fs.access(privatePath);
+    const publicKey = await runKeygen(['-y', '-f', privatePath]);
+    await fs.writeFile(publicPath, publicKey, { mode: 0o644 });
+    return { keyPath: relative, publicKey: publicKey.trim(), created: false };
+  } catch {
+    /* no usable key */
+  }
+
+  const comment = `woldock@${String(machine.name || 'machine').replace(/[^A-Za-z0-9._-]+/g, '-')}`;
+  await runKeygen(['-t', 'ed25519', '-f', privatePath, '-N', '', '-C', comment]);
+  const publicKey = await fs.readFile(publicPath, 'utf8');
+  return { keyPath: relative, publicKey: publicKey.trim(), created: true };
+}
+
+function beginPowerAction(id) {
+  const now = Date.now();
+  const current = powerActions.get(id) || { running: false, lastAt: 0 };
+
+  if (current.running) {
+    return { error: 'A power action is already running for this machine.', status: 429 };
+  }
+
+  const wait = POWER_COOLDOWN_MS - (now - current.lastAt);
+  if (wait > 0) {
+    return { error: `Wait ${Math.ceil(wait / 1000)}s before trying again.`, status: 429 };
+  }
+
+  current.running = true;
+  powerActions.set(id, current);
+  return { current };
+}
+
+function endPowerAction(id, current) {
+  current.running = false;
+  current.lastAt = Date.now();
+  powerActions.set(id, current);
+}
+
+async function appendActionLog(entry) {
+  try {
+    await fs.appendFile(
+      ACTIONS_LOG,
+      `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`,
+      { mode: 0o600 },
+    );
+  } catch (error) {
+    console.warn('[power] could not write action log:', error.message);
+  }
+}
+
+function normalizePower(input) {
+  const errors = [];
+  const raw = input && typeof input === 'object' ? input : {};
+  const enabled = Boolean(raw.enabled);
+  const os = raw.os === 'windows' ? 'windows' : 'linux';
+  const user = String(raw.user || '').trim();
+  const port = Number(raw.port) || 22;
+  const keyPath = String(raw.keyPath || '').trim().replace(/\\/g, '/');
+
+  const commands = {
+    commandOff: String(raw.commandOff || '').trim(),
+    commandReboot: String(raw.commandReboot || '').trim(),
+    commandTest: String(raw.commandTest || '').trim(),
+  };
+
+  if (enabled) {
+    if (!/^[A-Za-z0-9._-]{1,32}$/.test(user)) {
+      errors.push('Power control needs a valid SSH username.');
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      errors.push('SSH port must be between 1 and 65535.');
+    }
+    if (!keyPath) {
+      errors.push('Generate an SSH key for power control.');
+    } else if (!resolveKeyPath(keyPath)) {
+      errors.push('SSH keys must be stored under data/keys.');
+    }
+  }
+
+  for (const [field, value] of Object.entries(commands)) {
+    if (value.length > 300) errors.push(`${field} must be 300 characters or fewer.`);
+    if (/[\r\n]/.test(value)) errors.push(`${field} must be a single line.`);
+  }
+
+  return {
+    errors,
+    value: { enabled, os, user, port, keyPath, ...commands },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -620,10 +853,13 @@ function validateMachineInput(body, existingId = null) {
   const duplicate = machines.find((m) => m.ip === ip && m.id !== existingId);
   if (duplicate && !errors.length) errors.push(`${ip} is already added as "${duplicate.name}"`);
 
+  const power = normalizePower(body.power);
+  errors.push(...power.errors);
+
   if (errors.length) {
     return { errors };
   }
-  return { value: { name, ip, mac, broadcast, notes, url, favorite } };
+  return { value: { name, ip, mac, broadcast, notes, url, favorite, power: power.value } };
 }
 
 /* ------------------------------------------------------------------ */
@@ -818,8 +1054,8 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { checkedAt: new Date().toISOString(), status: data });
   }
 
-  // /api/machines/:id  and  /api/machines/:id/wake
-  const machineRoute = /^\/api\/machines\/([0-9a-f-]{36})(\/wake)?$/i.exec(pathname);
+  // /api/machines/:id, /wake, /power, /power/test, /power/key
+  const machineRoute = /^\/api\/machines\/([0-9a-f-]{36})(\/wake|\/power|\/power\/test|\/power\/key)?$/i.exec(pathname);
   if (machineRoute) {
     const id = machineRoute[1];
     const action = machineRoute[2];
@@ -835,6 +1071,80 @@ async function handleApi(req, res, url) {
         });
       }
       return sendJson(res, 200, { ok: true, machine, ...result });
+    }
+
+    if (action === '/power' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const powerAction = String(body.action || '').toLowerCase();
+      if (!['off', 'reboot'].includes(powerAction)) {
+        return sendJson(res, 400, { error: 'Action must be "off" or "reboot".' });
+      }
+      if (!machine.power?.enabled) {
+        return sendJson(res, 409, { error: 'Power control is not configured for this machine.' });
+      }
+      if (!resolveKeyPath(machine.power.keyPath)) {
+        return sendJson(res, 400, { error: 'Generate an SSH key for this machine first.' });
+      }
+
+      const lock = beginPowerAction(machine.id);
+      if (lock.error) return sendJson(res, lock.status || 429, { error: lock.error });
+
+      try {
+        const result = await runSsh(machine, sshCommandFor(machine, powerAction));
+        const failure = sshFailure(result);
+        const entry = {
+          machineId: machine.id,
+          machine: machine.name,
+          action: powerAction,
+          user: req.auth?.user || 'unknown',
+          method: req.auth?.method || 'session',
+        };
+
+        if (failure) {
+          await appendActionLog({ ...entry, result: 'failed', error: failure });
+          return sendJson(res, 502, { error: failure });
+        }
+
+        await appendActionLog({ ...entry, result: 'sent', exitCode: result.exitCode });
+        console.log(
+          `[power] ${machine.name}: ${powerAction} via ${machine.power.user}@${machine.ip}`,
+        );
+        return sendJson(res, 200, {
+          ok: true,
+          action: powerAction,
+          exitCode: result.exitCode,
+          output: result.stdout || result.stderr || '',
+        });
+      } finally {
+        endPowerAction(machine.id, lock.current);
+      }
+    }
+
+    if (action === '/power/test' && method === 'POST') {
+      if (!machine.power?.enabled) {
+        return sendJson(res, 409, { error: 'Power control is not configured for this machine.' });
+      }
+      try {
+        const result = await runSsh(machine, testCommandFor(machine));
+        const failure = sshFailure(result);
+        if (failure) return sendJson(res, 502, { error: failure });
+        return sendJson(res, 200, { ok: true, output: result.stdout || 'ok' });
+      } catch (error) {
+        return sendJson(res, error.status || 500, { error: error.message });
+      }
+    }
+
+    if (action === '/power/key' && method === 'POST') {
+      try {
+        const key = await ensurePowerKey(machine);
+        if (!machine.power) machine.power = normalizePower({}).value;
+        machine.power.keyPath = key.keyPath;
+        machine.updatedAt = new Date().toISOString();
+        await saveMachines();
+        return sendJson(res, 200, key);
+      } catch (error) {
+        return sendJson(res, 500, { error: error.message });
+      }
     }
 
     if (!action && method === 'PATCH') {
@@ -861,6 +1171,7 @@ async function handleApi(req, res, url) {
 
     if (!action && method === 'DELETE') {
       machines = machines.filter((m) => m.id !== id);
+      powerActions.delete(id);
       await saveMachines();
       statusCache = { at: 0, data: null };
       return sendJson(res, 200, { ok: true, id });

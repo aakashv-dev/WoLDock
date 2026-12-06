@@ -9,6 +9,7 @@ IP, see whether it is online, and switch it on with a Wake-on-LAN magic packet â
 from your desk, your phone, or a VPN.
 
 - Wake-on-LAN over UDP 9 and 7, three bursts per address
+- Optional SSH shutdown and restart, with generated keys and an audit log
 - Built-in login, first-run setup, API tokens and reverse-proxy auth mode
 - Live online/offline status, last seen, and subnet discovery
 - Notes, web UI links, favorites and search

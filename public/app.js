@@ -15,13 +15,16 @@ const API = {
 };
 
 const WAKE_WINDOW_MS = 180000;
+const POWER_WINDOW_MS = 180000;
 const POLL_INTERVAL_MS = 12000;
 const WAKE_POLL_INTERVAL_MS = 5000;
+const POWER_POLL_INTERVAL_MS = 5000;
 
 const state = {
   machines: [],
   status: {},
   waking: new Map(), // id -> timestamp when we stop waiting
+  powering: new Map(), // id -> { until, mode, sawOffline }
   sending: new Set(), // ids with an in-flight wake request
   filter: '',
   lastChecked: null,
@@ -71,6 +74,26 @@ const els = {
   confirm: document.getElementById('confirm-dialog'),
   confirmText: document.getElementById('confirm-text'),
   confirmDeleteBtn: document.getElementById('confirm-delete-btn'),
+  powerDialog: document.getElementById('power-dialog'),
+  powerDialogTitle: document.getElementById('power-dialog-title'),
+  powerDialogSub: document.getElementById('power-dialog-sub'),
+  powerError: document.getElementById('power-error'),
+  powerOffBtn: document.getElementById('power-off-btn'),
+  powerRestartBtn: document.getElementById('power-restart-btn'),
+  powerDetails: document.getElementById('power-details'),
+  powerEnabled: document.getElementById('f-power-enabled'),
+  powerFields: document.getElementById('power-fields'),
+  powerOs: document.getElementById('f-power-os'),
+  powerUser: document.getElementById('f-power-user'),
+  powerPort: document.getElementById('f-power-port'),
+  powerKey: document.getElementById('f-power-key'),
+  generatePowerKeyBtn: document.getElementById('generate-power-key'),
+  testPowerBtn: document.getElementById('test-power-btn'),
+  powerTestStatus: document.getElementById('power-test-status'),
+  publicKeyBox: document.getElementById('public-key-box'),
+  publicKeyText: document.getElementById('public-key-text'),
+  copyPublicKeyBtn: document.getElementById('copy-public-key'),
+  powerHint: document.getElementById('power-hint'),
   broadcastHint: document.getElementById('broadcast-hint'),
   toasts: document.getElementById('toasts'),
 };
@@ -82,13 +105,23 @@ const fields = {
   notes: document.getElementById('f-notes'),
   url: document.getElementById('f-url'),
   broadcast: document.getElementById('f-broadcast'),
+  powerEnabled: document.getElementById('f-power-enabled'),
+  powerOs: document.getElementById('f-power-os'),
+  powerUser: document.getElementById('f-power-user'),
+  powerPort: document.getElementById('f-power-port'),
+  powerKey: document.getElementById('f-power-key'),
+  powerOff: document.getElementById('f-power-off'),
+  powerReboot: document.getElementById('f-power-reboot'),
+  powerTest: document.getElementById('f-power-test'),
 };
 
 let editingId = null;
 let editingMachine = null;
 let pendingDeleteId = null;
+let pendingPowerId = null;
 let pollTimer = null;
 let wakePollTimer = null;
+let powerPollTimer = null;
 let discoveryBusy = false;
 let redirectingToLogin = false;
 const cards = new Map(); // id -> element
@@ -161,6 +194,12 @@ function toast(message, type = 'success', timeout = 4200) {
    ------------------------------------------------------------------ */
 
 function machineState(machine) {
+  const power = state.powering.get(machine.id);
+  if (power && Date.now() < power.until) {
+    return power.mode === 'restart' ? 'restarting' : 'shutting-down';
+  }
+  if (power) state.powering.delete(machine.id);
+
   const wakingUntil = state.waking.get(machine.id);
   if (wakingUntil && Date.now() < wakingUntil) return 'waking';
   if (wakingUntil) state.waking.delete(machine.id);
@@ -174,6 +213,8 @@ function statusLabel(machine) {
   const current = machineState(machine);
 
   if (current === 'waking') return 'Waking…';
+  if (current === 'shutting-down') return 'Shutting down…';
+  if (current === 'restarting') return 'Restarting…';
   if (current === 'unknown') return 'Checking…';
   if (current === 'online') return 'Online';
   return 'Offline';
@@ -231,6 +272,10 @@ function createCard(machine) {
 
   // Handlers look the machine up at click time: editing replaces the object.
   node.querySelector('.js-wake').addEventListener('click', () => wakeMachine(id));
+  node.querySelector('.js-power').addEventListener('click', () => {
+    const current = state.machines.find((m) => m.id === id);
+    if (current) openPowerDialog(current);
+  });
   node.querySelector('.js-fav').addEventListener('click', () => toggleFavorite(id));
   node.querySelector('.js-edit').addEventListener('click', () => {
     const current = state.machines.find((m) => m.id === id);
@@ -293,6 +338,9 @@ function updateCard(node, machine) {
   // Waking is only an action when the machine is actually off.
   const wakeButton = node.querySelector('.js-wake');
   const wakeLabel = wakeButton.querySelector('span');
+  const powerButton = node.querySelector('.js-power');
+
+  powerButton.hidden = !(machine.power?.enabled && current === 'online');
 
   if (state.sending.has(machine.id)) {
     wakeButton.hidden = false;
@@ -300,6 +348,10 @@ function updateCard(node, machine) {
     wakeButton.classList.add('is-busy');
     wakeLabel.textContent = 'Sending…';
   } else if (current === 'online') {
+    wakeButton.hidden = true;
+    wakeButton.disabled = false;
+    wakeButton.classList.remove('is-busy');
+  } else if (current === 'shutting-down' || current === 'restarting') {
     wakeButton.hidden = true;
     wakeButton.disabled = false;
     wakeButton.classList.remove('is-busy');
@@ -560,6 +612,190 @@ async function wakeAll() {
 }
 
 /* ------------------------------------------------------------------
+   Power control
+   ------------------------------------------------------------------ */
+
+async function generatePowerKey() {
+  if (!editingId) {
+    showPowerStatus('Save the machine first.', 'error');
+    return;
+  }
+
+  const button = els.generatePowerKeyBtn;
+  const previous = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Generating…';
+  showPowerStatus('');
+
+  try {
+    const result = await api(`/api/machines/${editingId}/power/key`, { method: 'POST' });
+    fields.powerKey.value = result.keyPath;
+    els.publicKeyText.value = result.publicKey;
+    els.publicKeyBox.hidden = false;
+
+    const machine = state.machines.find((m) => m.id === editingId);
+    if (machine) {
+      if (!machine.power) machine.power = {};
+      machine.power.keyPath = result.keyPath;
+    }
+
+    showPowerStatus(
+      result.created ? 'Key created. Add the public key on the target.' : 'Existing key loaded.',
+      'ok',
+    );
+  } catch (error) {
+    showPowerStatus(error.message, 'error');
+  } finally {
+    button.textContent = previous;
+    refreshPowerControls();
+  }
+}
+
+async function testPowerConnection() {
+  if (!editingId) {
+    showPowerStatus('Save the machine first.', 'error');
+    return;
+  }
+
+  const button = els.testPowerBtn;
+  const previous = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Testing…';
+  showPowerStatus('Testing saved settings…');
+
+  try {
+    const result = await api(`/api/machines/${editingId}/power/test`, { method: 'POST' });
+    showPowerStatus(result.output ? `SSH OK: ${result.output}` : 'SSH OK', 'ok');
+  } catch (error) {
+    showPowerStatus(error.message, 'error');
+  } finally {
+    button.textContent = previous;
+    refreshPowerControls();
+  }
+}
+
+async function copyPublicKey() {
+  const value = els.publicKeyText.value.trim();
+  if (!value) return;
+
+  try {
+    await navigator.clipboard.writeText(value);
+    toast('Public key copied', 'success');
+  } catch {
+    els.publicKeyText.select();
+    toast('Press Ctrl+C to copy the key', 'info');
+  }
+}
+
+function openPowerDialog(machine) {
+  pendingPowerId = machine.id;
+  els.powerDialogTitle.textContent = `Power options for ${machine.name}`;
+  els.powerDialogSub.textContent =
+    `Shut down or restart ${machine.power?.user || 'the machine'}@${machine.ip} over SSH. ` +
+    'Unsaved work will be lost.';
+  els.powerError.hidden = true;
+  els.powerError.textContent = '';
+  setPowerButtonsDisabled(false);
+  openDialog(els.powerDialog);
+}
+
+function setPowerButtonsDisabled(disabled) {
+  els.powerOffBtn.disabled = disabled;
+  els.powerRestartBtn.disabled = disabled;
+}
+
+function showPowerError(message) {
+  els.powerError.textContent = message;
+  els.powerError.hidden = false;
+}
+
+async function runPowerAction(action) {
+  const id = pendingPowerId;
+  const machine = state.machines.find((m) => m.id === id);
+  if (!machine) return;
+
+  setPowerButtonsDisabled(true);
+  els.powerError.hidden = true;
+
+  try {
+    await api(`/api/machines/${id}/power`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+
+    closeDialog(els.powerDialog);
+    state.powering.set(id, {
+      until: Date.now() + POWER_WINDOW_MS,
+      mode: action === 'restart' ? 'restart' : 'off',
+      sawOffline: false,
+    });
+    render();
+    toast(`${machine.name}: ${action === 'restart' ? 'restart' : 'shutdown'} sent`, 'success');
+    startPowerWatch();
+    setTimeout(() => refreshStatus(true), 6000);
+  } catch (error) {
+    showPowerError(error.message);
+    setPowerButtonsDisabled(false);
+  }
+}
+
+function startPowerWatch() {
+  clearInterval(powerPollTimer);
+  if (!state.powering.size) return;
+
+  powerPollTimer = setInterval(async () => {
+    for (const [id, entry] of state.powering) {
+      if (Date.now() > entry.until) {
+        state.powering.delete(id);
+        const machine = state.machines.find((m) => m.id === id);
+        if (machine) {
+          const outcome = entry.mode === 'restart' ? 'restart could not be confirmed' : 'did not shut down';
+          toast(`${machine.name} ${outcome}.`, 'warn', 8000);
+        }
+      }
+    }
+
+    if (!state.powering.size) {
+      clearInterval(powerPollTimer);
+      powerPollTimer = null;
+      render();
+      return;
+    }
+
+    await refreshStatus(true);
+
+    for (const [id, entry] of state.powering) {
+      const machine = state.machines.find((m) => m.id === id);
+      if (!machine) {
+        state.powering.delete(id);
+        continue;
+      }
+
+      const online = state.status[id]?.online;
+
+      if (entry.mode === 'off' && online === false) {
+        state.powering.delete(id);
+        toast(`${machine.name} is off`, 'success');
+      }
+
+      if (entry.mode === 'restart') {
+        if (online === false) entry.sawOffline = true;
+        else if (entry.sawOffline && online === true) {
+          state.powering.delete(id);
+          toast(`${machine.name} is back online`, 'success');
+        }
+      }
+    }
+
+    if (!state.powering.size) {
+      clearInterval(powerPollTimer);
+      powerPollTimer = null;
+    }
+    render();
+  }, POWER_POLL_INTERVAL_MS);
+}
+
+/* ------------------------------------------------------------------
    Add / edit dialog
    ------------------------------------------------------------------ */
 
@@ -568,7 +804,29 @@ function resetForm() {
   els.formError.hidden = true;
   els.formError.textContent = '';
   hideFormNotice();
+  els.publicKeyBox.hidden = true;
+  els.publicKeyText.value = '';
+  els.powerTestStatus.textContent = '';
+  els.powerTestStatus.className = 'hint';
   for (const input of Object.values(fields)) input.removeAttribute('aria-invalid');
+  refreshPowerControls();
+}
+
+function showPowerStatus(message, type = '') {
+  els.powerTestStatus.textContent = message;
+  els.powerTestStatus.className = type === 'ok' ? 'hint is-ok' : type === 'error' ? 'hint is-error' : 'hint';
+}
+
+function refreshPowerControls() {
+  const enabled = fields.powerEnabled.checked;
+  for (const control of els.powerFields.querySelectorAll('input, select, textarea, button')) {
+    control.disabled = !enabled;
+  }
+
+  if (!editingId) {
+    els.generatePowerKeyBtn.disabled = true;
+    els.testPowerBtn.disabled = true;
+  }
 }
 
 function openAddDialog() {
@@ -578,6 +836,9 @@ function openAddDialog() {
   els.dialogTitle.textContent = 'Add machine';
   els.dialogSub.textContent = 'Only the IP and MAC are required.';
   els.saveBtn.textContent = 'Add machine';
+  els.powerDetails.open = false;
+  els.powerHint.hidden = false;
+  els.powerHint.textContent = 'Save the machine first, then edit it to generate a key and test the connection.';
   openDialog(els.dialog);
   fields.name.focus();
 }
@@ -595,6 +856,21 @@ function openEditDialog(machine) {
   fields.notes.value = machine.notes || '';
   fields.url.value = machine.url || '';
   fields.broadcast.value = machine.broadcast && machine.broadcast !== '255.255.255.255' ? machine.broadcast : '';
+
+  const power = machine.power || {};
+  fields.powerEnabled.checked = Boolean(power.enabled);
+  fields.powerOs.value = power.os === 'windows' ? 'windows' : 'linux';
+  fields.powerUser.value = power.user || '';
+  fields.powerPort.value = power.port || 22;
+  fields.powerKey.value = power.keyPath || '';
+  fields.powerOff.value = power.commandOff || '';
+  fields.powerReboot.value = power.commandReboot || '';
+  fields.powerTest.value = power.commandTest || '';
+
+  els.powerDetails.open = Boolean(power.enabled);
+  els.powerHint.hidden = true;
+  refreshPowerControls();
+
   openDialog(els.dialog);
   fields.name.focus();
   fields.name.select();
@@ -641,6 +917,16 @@ async function submitForm(event) {
     url: fields.url.value.trim(),
     favorite: Boolean(editingMachine?.favorite),
     broadcast: fields.broadcast.value.trim() || '255.255.255.255',
+    power: {
+      enabled: fields.powerEnabled.checked,
+      os: fields.powerOs.value,
+      user: fields.powerUser.value.trim(),
+      port: Number(fields.powerPort.value) || 22,
+      keyPath: fields.powerKey.value.trim(),
+      commandOff: fields.powerOff.value.trim(),
+      commandReboot: fields.powerReboot.value.trim(),
+      commandTest: fields.powerTest.value.trim(),
+    },
   };
 
   els.saveBtn.disabled = true;
@@ -727,6 +1013,7 @@ async function confirmDelete() {
     await api(`/api/machines/${pendingDeleteId}`, { method: 'DELETE' });
     state.machines = state.machines.filter((m) => m.id !== pendingDeleteId);
     state.waking.delete(pendingDeleteId);
+    state.powering.delete(pendingDeleteId);
     delete state.status[pendingDeleteId];
     cards.get(pendingDeleteId)?.remove();
     cards.delete(pendingDeleteId);
@@ -870,13 +1157,19 @@ function bindEvents() {
   els.form.addEventListener('submit', submitForm);
   els.detectBtn.addEventListener('click', detectMacAddress);
   els.confirmDeleteBtn.addEventListener('click', confirmDelete);
+  els.powerEnabled.addEventListener('change', refreshPowerControls);
+  els.generatePowerKeyBtn.addEventListener('click', generatePowerKey);
+  els.testPowerBtn.addEventListener('click', testPowerConnection);
+  els.copyPublicKeyBtn.addEventListener('click', copyPublicKey);
+  els.powerOffBtn.addEventListener('click', () => runPowerAction('off'));
+  els.powerRestartBtn.addEventListener('click', () => runPowerAction('restart'));
 
   els.search.addEventListener('input', (event) => {
     state.filter = event.target.value.trim();
     render();
   });
 
-  for (const dialog of [els.dialog, els.confirm, els.discoverDialog, els.accountDialog]) {
+  for (const dialog of [els.dialog, els.confirm, els.discoverDialog, els.accountDialog, els.powerDialog]) {
     for (const button of dialog.querySelectorAll('[data-close]')) {
       button.addEventListener('click', () => closeDialog(dialog));
     }
@@ -893,6 +1186,12 @@ function bindEvents() {
 
   els.confirm.addEventListener('close', () => {
     pendingDeleteId = null;
+  });
+
+  els.powerDialog.addEventListener('close', () => {
+    pendingPowerId = null;
+    setPowerButtonsDisabled(false);
+    els.powerError.hidden = true;
   });
 
   document.addEventListener('keydown', (event) => {

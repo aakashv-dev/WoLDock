@@ -197,6 +197,73 @@
         </div>
       </details>
 
+      <details class="advanced" id="power-details">
+        <summary>Power control (SSH)</summary>
+
+        <label class="toggle-row">
+          <input id="f-power-enabled" type="checkbox">
+          <span>Enable shutdown and restart over SSH</span>
+        </label>
+
+        <div id="power-fields">
+          <div class="field-row">
+            <div class="field">
+              <label for="f-power-os">Operating system</label>
+              <select id="f-power-os">
+                <option value="linux">Linux</option>
+                <option value="windows">Windows</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-power-port">SSH port</label>
+              <input id="f-power-port" type="number" min="1" max="65535" value="22" inputmode="numeric">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="f-power-user">SSH user</label>
+            <input id="f-power-user" type="text" placeholder="woldock" autocomplete="off" spellcheck="false">
+          </div>
+
+          <div class="field">
+            <label for="f-power-key">SSH key</label>
+            <div class="input-row">
+              <input id="f-power-key" type="text" readonly placeholder="Generate a key" class="mono">
+              <button id="generate-power-key" type="button" class="btn btn-ghost btn-inline">Generate</button>
+            </div>
+          </div>
+
+          <div class="power-test-row">
+            <button id="test-power-btn" type="button" class="btn btn-ghost btn-small">Test connection</button>
+            <span id="power-test-status" class="hint"></span>
+          </div>
+
+          <div id="public-key-box" class="public-key" hidden>
+            <label for="public-key-text">Public key — add this to the target's authorized_keys</label>
+            <textarea id="public-key-text" rows="3" readonly class="mono"></textarea>
+            <button id="copy-public-key" type="button" class="btn btn-ghost btn-small">Copy public key</button>
+          </div>
+
+          <details class="power-advanced">
+            <summary>Advanced commands</summary>
+            <div class="field">
+              <label for="f-power-off">Shutdown command</label>
+              <input id="f-power-off" type="text" placeholder="sudo -n systemctl poweroff" class="mono" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="f-power-reboot">Restart command</label>
+              <input id="f-power-reboot" type="text" placeholder="sudo -n systemctl reboot" class="mono" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="f-power-test">Test command</label>
+              <input id="f-power-test" type="text" placeholder="exit 0" class="mono" autocomplete="off">
+            </div>
+          </details>
+
+          <p class="hint" id="power-hint">Save the machine first, then generate a key and test the connection.</p>
+        </div>
+      </details>
+
       <p id="form-error" class="form-error" role="alert" hidden></p>
       <p id="form-notice" class="form-notice" role="status" hidden></p>
 
@@ -218,6 +285,22 @@
     <footer class="dialog-foot">
       <button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button id="confirm-delete-btn" type="button" class="btn btn-danger">Remove</button>
+    </footer>
+  </dialog>
+
+  <!-- Power confirmation -->
+  <dialog id="power-dialog" class="dialog dialog-small">
+    <div class="dialog-head">
+      <div>
+        <h2 id="power-dialog-title">Shut down machine?</h2>
+        <p id="power-dialog-sub" class="dialog-sub">This sends an SSH power command. Unsaved work will be lost.</p>
+      </div>
+    </div>
+    <p id="power-error" class="form-error power-error" role="alert" hidden></p>
+    <footer class="dialog-foot">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button id="power-restart-btn" type="button" class="btn btn-ghost">Restart</button>
+      <button id="power-off-btn" type="button" class="btn btn-danger">Shut down</button>
     </footer>
   </dialog>
 
@@ -317,6 +400,11 @@
           <span>Wake</span>
         </button>
         <div class="card-actions-end">
+          <button type="button" class="icon-btn js-power" title="Power" aria-label="Power options" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>
+            </svg>
+          </button>
           <a class="icon-btn js-link" target="_blank" rel="noopener noreferrer" title="Open web UI" aria-label="Open web UI" hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>

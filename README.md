@@ -67,6 +67,8 @@ outside?", this is for you.
 
 - **Wake-on-LAN** — sends the 102-byte magic packet over UDP **9 and 7**, to your
   subnet broadcast and `255.255.255.255`, three times per address.
+- **Power control** — optional SSH shutdown and restart per machine, with a
+  generated key, connection test and an action log.
 - **Built-in authentication** — login screen, scrypt-hashed password, session
   cookies, per-IP throttling, proxy mode for Authelia/Tailscale.
 - **API tokens** — for cron jobs, scripts and Home Assistant; shown once, stored
@@ -356,9 +358,20 @@ One click adds a device with the right MAC.
 ### Wake
 
 Press **Wake** on an offline card. The card turns amber, the dashboard polls every
-5 seconds for up to 90 seconds, and tells you when the machine answers. If it
+5 seconds for up to **180 seconds**, and tells you when the machine answers. If it
 never does, you get a warning instead of silence. The Wake button disappears for
 online machines.
+
+### Shut down or restart
+
+If power control is configured, an online card shows a power icon. Choose **Shut
+down** or **Restart** in the confirmation dialog. The card shows *Shutting down…*
+or *Restarting…* and polls every 5 seconds for up to 3 minutes. Success means the
+machine actually went offline (or came back, for a restart) — not merely that SSH
+exited. Failures such as a wrong key or a closed port are shown in the dialog and
+leave the card untouched.
+
+See [Power control](#-power-control-optional) for the target-side setup.
 
 ### Organize
 
@@ -491,6 +504,95 @@ running the `ethtool` command at boot.
 - The machine needs **standby power** — a switched-off power strip cannot be woken.
 - The **MAC must match** the NIC that is actually connected.
 
+## ⏻ Power control (optional)
+
+WoLDock can shut down or restart a machine over SSH. It is opt-in per machine and
+uses a dedicated key, never a password.
+
+### Configure
+
+1. Edit the machine → **Power control (SSH)** → enable.
+2. Pick the operating system, SSH user and port.
+3. Press **Generate**, then copy the public key to the target (below).
+4. Press **Test connection**, then save.
+
+Defaults, used when the command fields are empty:
+
+| OS | Shutdown | Restart |
+| --- | --- | --- |
+| Linux | `sudo -n systemctl poweroff` | `sudo -n systemctl reboot` |
+| Windows | `shutdown /s /t 0` | `shutdown /r /t 0` |
+
+Override them under **Advanced commands** if your target uses wrapper scripts or
+non-standard paths. The private key is written to `data/keys/` and never returned
+by the API. The API accepts only `off` and `reboot`; it cannot run arbitrary
+commands.
+
+### Target setup — Linux
+
+```bash
+# dedicated user
+sudo useradd -m -s /bin/bash woldock
+sudo install -d -m 700 -o woldock -g woldock /home/woldock/.ssh
+
+# paste the generated public key
+sudo tee /home/woldock/.ssh/authorized_keys >/dev/null <<'EOF'
+ssh-ed25519 AAAA... woldock@machine
+EOF
+sudo chown woldock:woldock /home/woldock/.ssh/authorized_keys
+sudo chmod 600 /home/woldock/.ssh/authorized_keys
+
+# allow only the two power commands without a password
+echo 'woldock ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot' \
+  | sudo tee /etc/sudoers.d/woldock-power
+sudo chmod 440 /etc/sudoers.d/woldock-power
+```
+
+Check `command -v systemctl` and adjust the sudoers paths if needed. Test from the
+WoLDock host:
+
+```bash
+ssh -i data/keys/<machine>_ed25519 -o BatchMode=yes woldock@192.168.1.50 "exit 0"
+```
+
+### Target setup — Windows
+
+Enable OpenSSH Server and add the key for an **administrator** account:
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Start-Service sshd
+Set-Service sshd -StartupType Automatic
+
+Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" -Value 'ssh-ed25519 AAAA... woldock@machine'
+icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"
+```
+
+Windows stores administrator keys in a shared file, so add `AllowUsers <user>` to
+`C:\ProgramData\ssh\sshd_config` to stop the key from logging in as other admin
+accounts. Then:
+
+```powershell
+Restart-Service sshd
+```
+
+### Docker
+
+The image includes `openssh-client`, and generated keys live in the `data` volume.
+If you use a bind mount, make it writable by uid 1000:
+
+```bash
+sudo mkdir -p /opt/woldock/data/keys
+sudo chown -R 1000:1000 /opt/woldock/data
+```
+
+### Safety
+
+- Actions require a session or API token and are appended to `data/actions.jsonl`.
+- One action per machine at a time, with a 5-second cooldown.
+- Use a dedicated key and a forced-command wrapper where possible, so even a
+  leaked key can only shut down or restart.
+
 ## 🔍 Troubleshooting
 
 ### The target does not wake
@@ -540,6 +642,9 @@ Every endpoint except `/api/health` and `/api/auth/*` requires a session cookie 
 | `PUT` | `/api/machines/:id` | Replace a machine |
 | `DELETE` | `/api/machines/:id` | Remove a machine |
 | `POST` | `/api/machines/:id/wake` | Send the magic packet |
+| `POST` | `/api/machines/:id/power` | `{ action: "off" \| "reboot" }` over SSH |
+| `POST` | `/api/machines/:id/power/test` | Test SSH connectivity |
+| `POST` | `/api/machines/:id/power/key` | Generate an SSH key, returns the public key |
 | `POST` | `/api/wake-all` | Wake every machine |
 | `GET` | `/api/status` | Ping all machines (`?force=1`) |
 | `GET` | `/api/discover` | Scan the local `/24` |
@@ -579,7 +684,7 @@ woldock/
 │   ├── sw.js               Network-first service worker
 │   └── icons/              Generated app icons
 ├── docs/                   Screenshots and the Docker Hub overview
-├── data/                   machines, auth, sessions, tokens (git-ignored)
+├── data/                   machines, auth, sessions, tokens, SSH keys (git-ignored)
 ├── deploy/
 │   ├── nginx.conf          Ready-to-edit reverse proxy
 │   ├── Caddyfile           Minimal alternative
@@ -633,6 +738,8 @@ The full model is in [SECURITY.md](SECURITY.md). The short version:
 - Never expose the raw app port. Terminate TLS at a proxy and prefer a VPN.
 - `TRUST_PROXY=1` only behind a proxy you control.
 - Use a unique password; tokens for automation.
+- Power actions are session/token gated, rate limited, and logged to
+  `data/actions.jsonl`; the API only accepts `off` and `reboot`.
 - Login throttling is in-memory, so a restart clears lockouts. Throttled
   responses are `429` with a `Retry-After` header.
 - There is no 2FA and no multi-user role model yet.

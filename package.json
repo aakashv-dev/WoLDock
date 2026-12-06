@@ -1,6 +1,6 @@
 {
   "name": "woldock",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "description": "Self-hosted Wake-on-LAN dashboard for homelab machines: see what is online and wake it with a magic packet.",
   "keywords": [
