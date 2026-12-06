@@ -230,6 +230,7 @@
             <div class="input-row">
               <input id="f-power-key" type="text" readonly placeholder="Generate a key" class="mono">
               <button id="generate-power-key" type="button" class="btn btn-ghost btn-inline">Generate</button>
+              <button id="rotate-power-key" type="button" class="btn btn-ghost btn-inline" hidden>Rotate</button>
             </div>
           </div>
 
@@ -317,6 +318,24 @@
       <button type="button" class="btn btn-ghost" data-close>Cancel</button>
       <button id="power-restart-btn" type="button" class="btn btn-ghost">Restart</button>
       <button id="power-off-btn" type="button" class="btn btn-danger">Shut down</button>
+    </footer>
+  </dialog>
+
+  <!-- Key rotation -->
+  <dialog id="rotate-dialog" class="dialog dialog-small">
+    <div class="dialog-head">
+      <div>
+        <h2>Rotate SSH key?</h2>
+        <p class="dialog-sub">
+          A new key is installed on the target and the old one removed. The machine
+          must be online and reachable over SSH.
+        </p>
+      </div>
+    </div>
+    <p id="rotate-error" class="form-error power-error" role="alert" hidden></p>
+    <footer class="dialog-foot">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button id="rotate-confirm" type="button" class="btn btn-danger">Rotate key</button>
     </footer>
   </dialog>
 

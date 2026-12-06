@@ -91,6 +91,10 @@ const els = {
   powerPort: document.getElementById('f-power-port'),
   powerKey: document.getElementById('f-power-key'),
   generatePowerKeyBtn: document.getElementById('generate-power-key'),
+  rotatePowerKeyBtn: document.getElementById('rotate-power-key'),
+  rotateDialog: document.getElementById('rotate-dialog'),
+  rotateError: document.getElementById('rotate-error'),
+  rotateConfirmBtn: document.getElementById('rotate-confirm'),
   testPowerBtn: document.getElementById('test-power-btn'),
   powerTestStatus: document.getElementById('power-test-status'),
   publicKeyBox: document.getElementById('public-key-box'),
@@ -899,11 +903,61 @@ async function copySetupCommand() {
   }
 }
 
+function openRotateDialog() {
+  if (!editingId || !fields.powerKey.value.trim()) return;
+  els.rotateError.hidden = true;
+  els.rotateError.textContent = '';
+  els.rotateConfirmBtn.disabled = false;
+  els.rotateConfirmBtn.textContent = 'Rotate key';
+  openDialog(els.rotateDialog);
+}
+
+async function confirmRotateKey() {
+  const id = editingId;
+  if (!id) return;
+
+  els.rotateConfirmBtn.disabled = true;
+  const previous = els.rotateConfirmBtn.textContent;
+  els.rotateConfirmBtn.textContent = 'Rotating…';
+  els.rotateError.hidden = true;
+
+  try {
+    const result = await api(`/api/machines/${id}/power/key/rotate`, { method: 'POST' });
+
+    const machine = state.machines.find((m) => m.id === id);
+    if (machine) {
+      if (!machine.power) machine.power = {};
+      machine.power.keyPath = result.keyPath;
+    }
+
+    fields.powerKey.value = result.keyPath;
+    els.publicKeyText.value = result.publicKey;
+    els.publicKeyBox.hidden = false;
+
+    state.setupPublicKey = result.publicKey;
+    state.setupTab = fields.powerOs.value === 'windows' ? 'windows' : 'linux';
+    els.powerSetup.hidden = false;
+    renderSetupCommand();
+
+    closeDialog(els.rotateDialog);
+    if (result.warning) toast(result.warning, 'warn', 9000);
+    else toast('SSH key rotated and the old key removed.', 'success');
+  } catch (error) {
+    els.rotateError.textContent = error.message;
+    els.rotateError.hidden = false;
+  } finally {
+    els.rotateConfirmBtn.disabled = false;
+    els.rotateConfirmBtn.textContent = previous;
+  }
+}
+
 function refreshPowerControls() {
   const enabled = fields.powerEnabled.checked;
   for (const control of els.powerFields.querySelectorAll('input, select, textarea, button')) {
     control.disabled = !enabled;
   }
+
+  els.rotatePowerKeyBtn.hidden = !(editingId && fields.powerKey.value.trim());
 
   if (!editingId) {
     els.generatePowerKeyBtn.disabled = true;
@@ -1073,7 +1127,9 @@ async function detectMacAddress() {
 
 function openDeleteDialog(machine) {
   pendingDeleteId = machine.id;
-  els.confirmText.textContent = `"${machine.name}" will be removed from the dashboard. Its IP and MAC are only stored in this app.`;
+  els.confirmText.textContent =
+    `"${machine.name}" will be removed from the dashboard. Generated SSH key files are deleted too; ` +
+    'the target may still trust the old key until you remove it there.';
   openDialog(els.confirm);
 }
 
@@ -1232,6 +1288,8 @@ function bindEvents() {
   els.confirmDeleteBtn.addEventListener('click', confirmDelete);
   els.powerEnabled.addEventListener('change', refreshPowerControls);
   els.generatePowerKeyBtn.addEventListener('click', generatePowerKey);
+  els.rotatePowerKeyBtn.addEventListener('click', openRotateDialog);
+  els.rotateConfirmBtn.addEventListener('click', confirmRotateKey);
   els.testPowerBtn.addEventListener('click', testPowerConnection);
   els.copyPublicKeyBtn.addEventListener('click', copyPublicKey);
   els.copySetupCommandBtn.addEventListener('click', copySetupCommand);
@@ -1258,7 +1316,7 @@ function bindEvents() {
     render();
   });
 
-  for (const dialog of [els.dialog, els.confirm, els.discoverDialog, els.accountDialog, els.powerDialog]) {
+  for (const dialog of [els.dialog, els.confirm, els.discoverDialog, els.accountDialog, els.powerDialog, els.rotateDialog]) {
     for (const button of dialog.querySelectorAll('[data-close]')) {
       button.addEventListener('click', () => closeDialog(dialog));
     }
@@ -1281,6 +1339,12 @@ function bindEvents() {
     pendingPowerId = null;
     setPowerButtonsDisabled(false);
     els.powerError.hidden = true;
+  });
+
+  els.rotateDialog.addEventListener('close', () => {
+    els.rotateError.hidden = true;
+    els.rotateError.textContent = '';
+    els.rotateConfirmBtn.disabled = false;
   });
 
   document.addEventListener('keydown', (event) => {

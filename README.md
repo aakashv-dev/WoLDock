@@ -566,6 +566,17 @@ the steps. The requirements are:
   Administrators/SYSTEM, and `AllowUsers <user>` in `sshd_config` so the shared
   admin key cannot log in as other administrators.
 
+### Rotating and removing keys
+
+**Rotate** generates a new key, installs it on the target using the old key,
+verifies that the new key authenticates, then removes the old key and deletes the
+old local files. The machine must be online and reachable; if any step fails, the
+old key is kept and nothing changes.
+
+Removing a machine deletes its generated key files locally. The target still
+trusts the old key until you remove the matching line from its `authorized_keys`
+(or rotate to a new key first).
+
 ### Docker
 
 The image includes `openssh-client`, and generated keys live in the `data` volume.
@@ -635,6 +646,7 @@ Every endpoint except `/api/health` and `/api/auth/*` requires a session cookie 
 | `POST` | `/api/machines/:id/power` | `{ action: "off" \| "reboot" }` over SSH |
 | `POST` | `/api/machines/:id/power/test` | Test SSH connectivity |
 | `POST` | `/api/machines/:id/power/key` | Generate an SSH key, returns the public key |
+| `POST` | `/api/machines/:id/power/key/rotate` | Install and verify a new key, remove the old one |
 | `POST` | `/api/wake-all` | Wake every machine |
 | `GET` | `/api/status` | Ping all machines (`?force=1`) |
 | `GET` | `/api/discover` | Scan the local `/24` |

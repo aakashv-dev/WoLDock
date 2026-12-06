@@ -164,5 +164,9 @@ jobs:
             "http://127.0.0.1:4321/api/machines/$POWER_ID/power/key" \
             | jq -e '.publicKey | startswith("ssh-ed25519 ")'
 
+          # Rotation requires power control to be enabled.
+          test "$(curl -s -b cookies.txt -X POST -o /dev/null -w '%{http_code}' \
+            "http://127.0.0.1:4321/api/machines/$POWER_ID/power/key/rotate")" = "409"
+
           docker logs woldock-ci
           docker rm -f woldock-ci

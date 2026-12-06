@@ -14,6 +14,8 @@ All notable changes to WoLDock are documented here. The format follows
   stored under `data/keys` and never exposed by the API.
 - One-paste target setup scripts served by WoLDock, with the command generated in
   the dialog (`/setup/power-linux.sh` and `/setup/power-windows.ps1`).
+- Explicit SSH key rotation: the new key is installed and verified before the old
+  one is removed. Deleting a machine removes its local key files.
 - Append-only action log at `data/actions.jsonl` (machine, action, user, result).
 - `openssh-client` is now included in the container image.
 

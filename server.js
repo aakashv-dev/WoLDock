@@ -622,8 +622,8 @@ function testCommandFor(machine) {
   return String(machine.power?.commandTest || '').trim() || POWER_DEFAULTS.linux.test;
 }
 
-function runSsh(machine, command) {
-  const keyPath = resolveKeyPath(machine.power?.keyPath);
+function runSsh(machine, command, keyPathOverride = null) {
+  const keyPath = keyPathOverride || resolveKeyPath(machine.power?.keyPath);
   if (!keyPath) {
     return Promise.reject(
       Object.assign(new Error('SSH key must be stored under data/keys. Generate a key first.'), {
@@ -712,28 +712,226 @@ async function ensurePowerKey(machine) {
   const privatePath = path.join(DATA_DIR, relative);
   const publicPath = `${privatePath}.pub`;
 
-  try {
-    const publicKey = await fs.readFile(publicPath, 'utf8');
-    return { keyPath: relative, publicKey: publicKey.trim(), created: false };
-  } catch {
-    /* no public key yet */
-  }
-
-  // A private key without its .pub file: derive the public half instead of
-  // destroying an existing key.
+  let hasPrivate = true;
   try {
     await fs.access(privatePath);
-    const publicKey = await runKeygen(['-y', '-f', privatePath]);
-    await fs.writeFile(publicPath, publicKey, { mode: 0o644 });
-    return { keyPath: relative, publicKey: publicKey.trim(), created: false };
   } catch {
-    /* no usable key */
+    hasPrivate = false;
   }
+
+  if (hasPrivate) {
+    try {
+      const publicKey = await fs.readFile(publicPath, 'utf8');
+      return { keyPath: relative, publicKey: publicKey.trim(), created: false };
+    } catch {
+      /* .pub is missing; derive it below */
+    }
+
+    try {
+      const publicKey = await runKeygen(['-y', '-f', privatePath]);
+      await fs.writeFile(publicPath, publicKey, { mode: 0o644 });
+      return { keyPath: relative, publicKey: publicKey.trim(), created: false };
+    } catch {
+      throw Object.assign(
+        new Error('The existing private key could not be read. Rotate or remove it before generating a new one.'),
+        { status: 500 },
+      );
+    }
+  }
+
+  // A .pub without its private half is unusable; replace it.
+  await fs.rm(publicPath, { force: true }).catch(() => {});
 
   const comment = `woldock@${String(machine.name || 'machine').replace(/[^A-Za-z0-9._-]+/g, '-')}`;
   await runKeygen(['-t', 'ed25519', '-f', privatePath, '-N', '', '-C', comment]);
   const publicKey = await fs.readFile(publicPath, 'utf8');
   return { keyPath: relative, publicKey: publicKey.trim(), created: true };
+}
+
+function isManagedKeyPath(machine, keyPath) {
+  return Boolean(keyPath) && path.basename(keyPath).startsWith(`${machine.id}_ed25519`);
+}
+
+async function removeManagedKeyFiles(machineId) {
+  try {
+    const entries = await fs.readdir(KEYS_DIR);
+    await Promise.all(
+      entries
+        .filter((name) => name.startsWith(`${machineId}_ed25519`))
+        .map((name) => fs.rm(path.join(KEYS_DIR, name), { force: true })),
+    );
+  } catch {
+    /* no key directory */
+  }
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function linuxAddKeyCommand(publicKey) {
+  const key = shellQuote(publicKey);
+  return [
+    'umask 077',
+    'mkdir -p "$HOME/.ssh"',
+    'chmod 700 "$HOME/.ssh"',
+    'touch "$HOME/.ssh/authorized_keys"',
+    'chmod 600 "$HOME/.ssh/authorized_keys"',
+    `grep -qxF ${key} "$HOME/.ssh/authorized_keys" || printf '%s\\n' ${key} >> "$HOME/.ssh/authorized_keys"`,
+  ].join('; ');
+}
+
+function linuxRemoveKeyCommand(publicKey) {
+  const key = shellQuote(publicKey);
+  return `tmp="$HOME/.ssh/authorized_keys.woldock"; grep -vxF ${key} "$HOME/.ssh/authorized_keys" > "$tmp" || true; mv "$tmp" "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"`;
+}
+
+function encodePowerShell(script) {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
+function windowsAddKeyCommand(publicKey) {
+  const key = String(publicKey).replace(/'/g, "''");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$p = Join-Path $env:ProgramData 'ssh\\administrators_authorized_keys'",
+    '$lines = @(Get-Content -Path $p -ErrorAction SilentlyContinue)',
+    `if ($lines -notcontains '${key}') { $lines += '${key}'; Set-Content -Path $p -Value $lines -Encoding ASCII }`,
+  ].join('; ');
+  return `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script)}`;
+}
+
+function windowsRemoveKeyCommand(publicKey) {
+  const key = String(publicKey).replace(/'/g, "''");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$p = Join-Path $env:ProgramData 'ssh\\administrators_authorized_keys'",
+    `$lines = @(Get-Content -Path $p -ErrorAction SilentlyContinue | Where-Object { $_ -ne '${key}' })`,
+    'Set-Content -Path $p -Value $lines -Encoding ASCII',
+  ].join('; ');
+  return `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script)}`;
+}
+
+function addKeyCommand(machine, publicKey) {
+  return machine.power.os === 'windows'
+    ? windowsAddKeyCommand(publicKey)
+    : linuxAddKeyCommand(publicKey);
+}
+
+function removeKeyCommand(machine, publicKey) {
+  return machine.power.os === 'windows'
+    ? windowsRemoveKeyCommand(publicKey)
+    : linuxRemoveKeyCommand(publicKey);
+}
+
+async function readPublicKey(keyPath) {
+  try {
+    return (await fs.readFile(`${keyPath}.pub`, 'utf8')).trim();
+  } catch {
+    return '';
+  }
+}
+
+function keyComment(machine) {
+  return `woldock@${String(machine.name || 'machine').replace(/[^A-Za-z0-9._-]+/g, '-')}`;
+}
+
+async function rotatePowerKey(machine, user) {
+  if (!machine.power?.enabled) {
+    throw Object.assign(new Error('Enable power control before rotating the key.'), { status: 409 });
+  }
+
+  const oldKeyPath = resolveKeyPath(machine.power.keyPath);
+  if (!oldKeyPath || !isManagedKeyPath(machine, oldKeyPath)) {
+    throw Object.assign(new Error('Only keys generated for this machine can be rotated.'), {
+      status: 409,
+    });
+  }
+
+  const oldPublicKey = await readPublicKey(oldKeyPath);
+  if (!oldPublicKey) {
+    throw Object.assign(new Error('The current public key is missing. Generate a key instead.'), {
+      status: 409,
+    });
+  }
+
+  await fs.mkdir(KEYS_DIR, { recursive: true, mode: 0o700 });
+
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+  const relative = path.posix.join('keys', `${machine.id}_ed25519_${stamp}`);
+  const newKeyPath = path.join(DATA_DIR, relative);
+
+  const cleanupNew = async () => {
+    await fs.rm(newKeyPath, { force: true }).catch(() => {});
+    await fs.rm(`${newKeyPath}.pub`, { force: true }).catch(() => {});
+  };
+
+  await runKeygen(['-t', 'ed25519', '-f', newKeyPath, '-N', '', '-C', keyComment(machine)]);
+  const newPublicKey = await readPublicKey(newKeyPath);
+  if (!newPublicKey) {
+    await cleanupNew();
+    throw Object.assign(new Error('Failed to read the new public key.'), { status: 500 });
+  }
+
+  const target = { ...machine, power: { ...machine.power, keyPath: relative } };
+
+  // 1. Add the new key with the old key.
+  const add = await runSsh(machine, addKeyCommand(machine, newPublicKey), oldKeyPath);
+  const addFailure = sshFailure(add);
+  if (addFailure) {
+    await cleanupNew();
+    throw Object.assign(
+      new Error(`Could not install the new key (the old key was kept): ${addFailure}`),
+      { status: 502 },
+    );
+  }
+
+  // 2. Verify the new key before removing the old one.
+  const verify = await runSsh(target, testCommandFor(machine), newKeyPath);
+  const verifyFailure = sshFailure(verify);
+  if (verifyFailure) {
+    await runSsh(machine, removeKeyCommand(machine, newPublicKey), oldKeyPath);
+    await cleanupNew();
+    throw Object.assign(
+      new Error(
+        `The new key was added but failed to authenticate: ${verifyFailure}. The old key is unchanged.`,
+      ),
+      { status: 502 },
+    );
+  }
+
+  // 3. Remove the old key with the new one.
+  const remove = await runSsh(target, removeKeyCommand(machine, oldPublicKey), newKeyPath);
+  const removeFailure = sshFailure(remove);
+
+  machine.power.keyPath = relative;
+  machine.updatedAt = new Date().toISOString();
+
+  let warning = '';
+  if (removeFailure) {
+    warning = `The new key works, but the old key could not be removed from the target: ${removeFailure}`;
+  } else {
+    await fs.rm(oldKeyPath, { force: true }).catch(() => {});
+    await fs.rm(`${oldKeyPath}.pub`, { force: true }).catch(() => {});
+  }
+
+  await saveMachines();
+  await appendActionLog({
+    machineId: machine.id,
+    machine: machine.name,
+    action: 'rotate-key',
+    user: user || 'unknown',
+    result: removeFailure ? 'partial' : 'ok',
+    error: removeFailure || undefined,
+  });
+
+  return {
+    keyPath: relative,
+    publicKey: newPublicKey,
+    created: true,
+    installed: true,
+    warning,
+  };
 }
 
 function beginPowerAction(id) {
@@ -1055,7 +1253,7 @@ async function handleApi(req, res, url) {
   }
 
   // /api/machines/:id, /wake, /power, /power/test, /power/key
-  const machineRoute = /^\/api\/machines\/([0-9a-f-]{36})(\/wake|\/power|\/power\/test|\/power\/key)?$/i.exec(pathname);
+  const machineRoute = /^\/api\/machines\/([0-9a-f-]{36})(\/wake|\/power|\/power\/test|\/power\/key|\/power\/key\/rotate)?$/i.exec(pathname);
   if (machineRoute) {
     const id = machineRoute[1];
     const action = machineRoute[2];
@@ -1152,7 +1350,24 @@ async function handleApi(req, res, url) {
         await saveMachines();
         return sendJson(res, 200, key);
       } catch (error) {
-        return sendJson(res, 500, { error: error.message });
+        return sendJson(res, error.status || 500, { error: error.message });
+      }
+    }
+
+    if (action === '/power/key/rotate' && method === 'POST') {
+      try {
+        const result = await rotatePowerKey(machine, req.auth?.user);
+        return sendJson(res, 200, result);
+      } catch (error) {
+        await appendActionLog({
+          machineId: machine.id,
+          machine: machine.name,
+          action: 'rotate-key',
+          user: req.auth?.user || 'unknown',
+          result: 'failed',
+          error: error.message,
+        });
+        return sendJson(res, error.status || 500, { error: error.message });
       }
     }
 
@@ -1181,6 +1396,7 @@ async function handleApi(req, res, url) {
     if (!action && method === 'DELETE') {
       machines = machines.filter((m) => m.id !== id);
       powerActions.delete(id);
+      await removeManagedKeyFiles(id);
       await saveMachines();
       statusCache = { at: 0, data: null };
       return sendJson(res, 200, { ok: true, id });

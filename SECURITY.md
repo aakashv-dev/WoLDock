@@ -39,7 +39,7 @@ network you control:
 | Sessions at rest | Session tokens are stored as SHA-256 hashes; only the cookie holds the raw value |
 | Session revocation | Each session carries a credential generation; changing the password rotates it and invalidates every session, in every process |
 | Power actions | Session or API token required, one action per machine with a cooldown, appended to `data/actions.jsonl` |
-| SSH keys | Generated into `data/keys` with `0600` permissions; the API accepts only `off`/`reboot`, never arbitrary commands |
+| SSH keys | Generated into `data/keys` with `0600` permissions; rotation installs and verifies the new key before removing the old one, and deleting a machine removes its local keys. The API accepts only `off`/`reboot`, never arbitrary commands |
 | API tokens at rest | Stored as SHA-256 hashes, shown once at creation |
 | Brute force | Per-IP throttling after 5 failures, 30 s doubling to 15 min |
 | CSRF | `SameSite=Strict`, JSON-only writes, `Origin`/`Host` check |
